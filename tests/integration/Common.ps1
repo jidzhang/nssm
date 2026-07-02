@@ -7,6 +7,21 @@
 
 $script:ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 
+function Import-PesterV3 {
+    <#
+        .SYNOPSIS
+        Loads Pester v3, which the integration tests require (Invoke-Pester -Script / -PassThru syntax).
+
+        Throws if Pester 3.x is not available. Does NOT silently fall back to v5,
+        whose Invoke-Pester no longer accepts -Script/-PassThru and would break every test.
+    #>
+    $p3 = Get-Module -ListAvailable Pester | Where-Object { $_.Version -like "3.*" } | Select-Object -First 1
+    if (-not $p3) {
+        throw "Pester 3.x not found. Integration tests use Pester v3 syntax (Invoke-Pester -Script/-PassThru). Install it: Install-Module Pester -RequiredVersion 3.4.0 -Force"
+    }
+    Import-Module Pester -RequiredVersion $p3.Version -ErrorAction Stop
+}
+
 function Get-NssmPath {
     <#
         .SYNOPSIS

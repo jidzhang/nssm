@@ -25,6 +25,24 @@ $ErrorActionPreference = "Stop"
 $VerbosePreference = if ($VerboseOutput) { "Continue" } else { "SilentlyContinue" }
 
 # ---------------------------------------------------------------------------
+# Helper: run a script block with ErrorActionPreference relaxed to Continue.
+# Required because PS 5.1 treats native commands' stderr, when merged via
+# 2>&1, as ErrorRecords; with EAP=Stop this aborts the whole run. We still
+# want Stop for our own script logic, so we only relax during the capture.
+# ---------------------------------------------------------------------------
+function Invoke-WithContinueEAP {
+    param([Parameter(Mandatory=$true)][ScriptBlock]$ScriptBlock)
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        return & $ScriptBlock
+    }
+    finally {
+        $ErrorActionPreference = $prevEAP
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Check Administrator
 # ---------------------------------------------------------------------------
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -46,16 +64,13 @@ $script:CommonModule = Join-Path $script:TestDir "Common.ps1"
 Write-Host "[INFO] Project root: $script:ProjectRoot"
 Write-Host "[INFO] Test dir:     $script:TestDir"
 
+# Dot-source shared helpers (provides Import-PesterV3, Get-NssmPath, etc.)
+. $script:CommonModule
+
 # ---------------------------------------------------------------------------
-# Load Pester (inbox on Windows 10, or whatever is available)
+# Load Pester v3 (required by the tests' v3 syntax; throws if missing)
 # ---------------------------------------------------------------------------
-# Try Pester v3 first (inbox on Windows), fallback to whatever is available
-$pester3 = Get-Module -ListAvailable Pester | Where-Object { $_.Version -like "3.*" } | Select-Object -First 1
-if ($pester3) {
-    Import-Module Pester -RequiredVersion $pester3.Version -ErrorAction Stop
-} else {
-    Import-Module Pester -ErrorAction Stop
-}
+Import-PesterV3
 $pesterVer = (Get-Module Pester).Version.ToString()
 Write-Host "[INFO] Pester v$pesterVer loaded" -ForegroundColor Green
 
@@ -63,34 +78,13 @@ Write-Host "[INFO] Pester v$pesterVer loaded" -ForegroundColor Green
 # Build NSSM for BOTH platforms (unless skipped)
 # ---------------------------------------------------------------------------
 if (-not $SkipBuild) {
-    # Find MSBuild
-    $msbuildPaths = @(
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\*\MSBuild\Current\Bin\MSBuild.exe"
-        "${env:ProgramFiles}\Microsoft Visual Studio\2019\*\MSBuild\Current\Bin\MSBuild.exe"
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\MSBuild.exe"
-        "${env:ProgramFiles}\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\MSBuild.exe"
-    )
-
+    # Find MSBuild via vswhere (VS2017+), consistent with build.yml and run_all_tests.bat
+    $vswherePath = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $msbuild = $null
-    foreach ($pattern in $msbuildPaths) {
-        $found = Get-Item $pattern -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-        if ($found) {
-            $msbuild = $found.FullName
-            break
-        }
+    if (Test-Path $vswherePath) {
+        $msbuild = & $vswherePath -latest -requires Microsoft.Component.MSBuild `
+            -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
     }
-
-    if (-not $msbuild) {
-        $vswherePath = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-        if (Test-Path $vswherePath) {
-            $installPath = & $vswherePath -latest -property installationPath 2>$null
-            if ($installPath) {
-                $msbuild = Get-ChildItem "$installPath\MSBuild\*\Bin\MSBuild.exe" -ErrorAction SilentlyContinue |
-                    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-            }
-        }
-    }
-
     if (-not $msbuild) {
         Write-Error "MSBuild not found. Install Visual Studio 2019+ or use -SkipBuild if nssm.exe is already built."
         exit 1
@@ -119,7 +113,9 @@ if (-not $SkipBuild) {
 
     foreach ($platform in @("x64", "Win32")) {
         Write-Host "[INFO] Building Release|$platform ..." -ForegroundColor Cyan
-        & $msbuild $vcxproj /t:Rebuild /p:Configuration=Release /p:Platform=$platform /v:minimal /nologo 2>&1
+        Invoke-WithContinueEAP {
+            & $msbuild $vcxproj /t:Rebuild /p:Configuration=Release /p:Platform=$platform /v:minimal /nologo 2>&1
+        }
         if ($LASTEXITCODE -eq 0) {
             Write-Host "[INFO] Build succeeded for $platform" -ForegroundColor Green
         } else {
@@ -134,8 +130,6 @@ if (-not $SkipBuild) {
 # ---------------------------------------------------------------------------
 # Detect available platforms
 # ---------------------------------------------------------------------------
-. $script:CommonModule
-
 $testPlatforms = @()
 foreach ($plat in @("win32", "win64")) {
     try {
@@ -211,15 +205,17 @@ foreach ($plat in $testPlatforms) {
         $wrapperPath = Join-Path $script:TestDir "_run_single_test.tmp.ps1"
         $wrapperContent = @"
 `$env:NSSM_TEST_PLATFORM = '$($plat.Name)'
-`$p3 = Get-Module -ListAvailable Pester | Where-Object { `$_.Version -like '3.*' } | Select-Object -First 1
-if (`$p3) { Import-Module Pester -RequiredVersion `$p3.Version } else { Import-Module Pester }
+. "`$PSScriptRoot\Common.ps1"
+Import-PesterV3
 `$r = Invoke-Pester -Script '$($testFile.Replace("'", "''"))' -PassThru
 Write-Output "PESTER_RESULT:`$(`$r.PassedCount)|`$(`$r.FailedCount)|`$(`$r.TotalCount)|`$(`$r.SkippedCount)"
 "@
         Set-Content -LiteralPath $wrapperPath -Value $wrapperContent -Encoding UTF8
 
         try {
-            $output = powershell -ExecutionPolicy Bypass -NoProfile -File $wrapperPath 2>&1
+            $output = Invoke-WithContinueEAP {
+                powershell -ExecutionPolicy Bypass -NoProfile -File $wrapperPath 2>&1
+            }
 
             # Display the Pester output (everything except our structured result line)
             $output | Where-Object { $_ -notmatch "^PESTER_RESULT:" } | ForEach-Object { Write-Host "  $_" }

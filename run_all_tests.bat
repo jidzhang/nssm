@@ -9,25 +9,17 @@ echo ============================================
 echo.
 
 REM -----------------------------------------------------------------------
-REM Find vcvarsall.bat (vswhere first, then fallback to known paths)
+REM Find vcvarsall.bat (VS2017+ via vswhere)
 REM -----------------------------------------------------------------------
 set VCVARS=
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
     for /f "delims=" %%i in ('"%VSWHERE%" -latest -property installationPath') do (
-        set "VCVARS=%%i\VC\Auxiliary\Build\vcvarsall.bat"
+        if exist "%%i\VC\Auxiliary\Build\vcvarsall.bat" set "VCVARS=%%i\VC\Auxiliary\Build\vcvarsall.bat"
     )
 )
 if not defined VCVARS (
-    for %%E in (Enterprise Professional Community) do (
-        for %%Y in (2019 2022) do (
-            set "CHECK=%ProgramFiles(x86)%\Microsoft Visual Studio\%%Y\%%E\VC\Auxiliary\Build\vcvarsall.bat"
-            if exist "!CHECK!" set "VCVARS=!CHECK!"
-        )
-    )
-)
-if not defined VCVARS (
-    echo [ERROR] vcvarsall.bat not found. Run from VS Developer Command Prompt.
+    echo [ERROR] vcvarsall.bat not found. Install VS2019+ with the C++ workload, or run from a VS Developer Command Prompt.
     exit /b 1
 )
 echo [INFO] vcvarsall.bat: !VCVARS!
@@ -103,7 +95,7 @@ echo ============================================
 if !ERRORS! equ 0 (
     echo ALL TESTS PASSED
 ) else (
-    echo !ERRORS! test suite(s) FAILED
+    echo !ERRORS! test suite^(s^) FAILED
 )
 echo ============================================
 exit /b !ERRORS!

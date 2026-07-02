@@ -5,7 +5,7 @@ rem ============================================================
 rem  VS2008 32-bit Full Verification
 rem
 rem  1. Build NSSM Release Win32  (devenv.com)
-rem  2. Build demo_svc.exe        (cl.exe via vcvars)
+rem  2. Build demo_svc.exe        (via demo\build.bat)
 rem  3. Copy both to demo\ directory
 rem  4. Install -> Start -> Test HTTP -> Stop -> Remove
 rem  5. Verify service fully removed
@@ -22,9 +22,6 @@ if not defined VS90COMNTOOLS (
 set "DEVENV=%VS90COMNTOOLS%\..\IDE\devenv.com"
 if not exist "%DEVENV%" echo [ERROR] devenv.com not found: "%DEVENV%" & exit /b 1
 
-set "VCVARS=%VS90COMNTOOLS%\..\..\VC\bin\vcvars32.bat"
-if not exist "%VCVARS%" echo [ERROR] vcvars32.bat not found: "%VCVARS%" & exit /b 1
-
 echo ============================================
 echo   VS2008 32-bit Full Verification
 echo ============================================
@@ -37,15 +34,11 @@ if errorlevel 1 echo [FAILED] NSSM build & exit /b 1
 echo       OK
 echo.
 
-rem ---- 2. Build demo_svc (needs cl.exe from vcvars) ----
+rem ---- 2. Build demo_svc (via demo\build.bat, which sets up the VS2008 env) ----
 echo [2/6] Building demo_svc.exe ...
-call "%VCVARS%" >nul 2>&1
-pushd demo
-cl -nologo -c -O2 -MT -W3 -D_CRT_SECURE_NO_WARNINGS -DUNICODE -D_UNICODE demo_svc.cpp
-if errorlevel 1 echo [FAILED] demo_svc compile & popd & exit /b 1
-link.exe -nologo -OUT:demo_svc.exe -SUBSYSTEM:CONSOLE demo_svc.obj ws2_32.lib
-if errorlevel 1 echo [FAILED] demo_svc link & popd & exit /b 1
-popd
+call demo\build.bat
+if errorlevel 1 echo [FAILED] demo_svc build & exit /b 1
+cd /d "%~dp0"
 echo       OK
 echo.
 
