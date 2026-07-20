@@ -84,6 +84,8 @@ static void set_hook_runtime(TCHAR* v, FILETIME* start, FILETIME* now)
 static void add_thread_handle(hook_thread_t* hook_threads, HANDLE thread_handle, TCHAR* name)
 {
 	if (!hook_threads) return;
+	/* Defensive: callers may pass a NULL name if HeapAlloc(hook->name) failed. */
+	if (!name) name = _T("hook");
 
 	int num_threads = hook_threads->num_threads + 1;
 	ScopedHeapBuffer<hook_thread_data_t> data(num_threads);

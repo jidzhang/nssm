@@ -370,7 +370,8 @@ void walk_process_tree(nssm_service_t* service, walk_function_t fn, kill_t* k, u
 		TCHAR ppid_string[16];
 		_sntprintf_s(ppid_string, _countof(ppid_string), _TRUNCATE, _T("%lu"), ppid);
 		if (fn == kill_process) log_event(EVENTLOG_INFORMATION_TYPE, NSSM_EVENT_KILL_PROCESS_TREE, pid_string, ppid_string, k->name, 0);
-		k->process_handle = process_handle.detach();
+		HANDLE saved_process_handle = k->process_handle;
+		k->process_handle = process_handle.get();
 		if (!fn(service, k))
 		{
 			/* Maybe it already died. */
@@ -381,6 +382,8 @@ void walk_process_tree(nssm_service_t* service, walk_function_t fn, kill_t* k, u
 				else log_event(EVENTLOG_WARNING_TYPE, NSSM_EVENT_PROCESS_STILL_ACTIVE, k->name, pid_string, NSSM, NSSM_REG_STOP_METHOD_SKIP, 0);
 			}
 		}
+		/* Restore caller's handle; process_handle guard closes the one we opened. */
+		k->process_handle = saved_process_handle;
 	}
 	else log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_OPENPROCESS_FAILED, pid_string, k->name, error_string(GetLastError()), 0);
 

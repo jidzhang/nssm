@@ -1695,12 +1695,16 @@ void WINAPI service_main(unsigned long argc, TCHAR** argv)
 	nssm_service_t* service = alloc_nssm_service();
 	if (!service) return;
 
-	static volatile bool await_debugger = (argc > 1 && str_equiv(argv[1], _T("debug")));
-	while (await_debugger) Sleep(1000);
+	if (argc > 1 && str_equiv(argv[1], _T("debug")))
+	{
+		bool await_debugger = true;
+		while (await_debugger) Sleep(1000);
+	}
 
 	if (_sntprintf_s(service->name, _countof(service->name), _TRUNCATE, _T("%s"), argv[0]) < 0)
 	{
 		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_OUT_OF_MEMORY, _T("service->name"), _T("service_main()"), 0);
+		cleanup_nssm_service(service);
 		return;
 	}
 
@@ -1726,6 +1730,7 @@ void WINAPI service_main(unsigned long argc, TCHAR** argv)
 	if (!service->status_handle)
 	{
 		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_REGISTERSERVICECTRLHANDER_FAILED, error_string(GetLastError()), 0);
+		cleanup_nssm_service(service);
 		return;
 	}
 

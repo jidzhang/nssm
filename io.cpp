@@ -223,6 +223,19 @@ int delete_createfile_parameter(HKEY key, TCHAR* prefix, TCHAR* suffix)
 
 HANDLE write_to_file(TCHAR* path, unsigned long sharing, SECURITY_ATTRIBUTES* attributes, unsigned long disposition, unsigned long flags)
 {
+	/*
+	  Never open a log file through a symlink/junction. NSSM typically runs as
+	  SYSTEM, so a write that follows a reparse point would land on whatever the
+	  link targets - an arbitrary-file-write primitive for anyone able to plant
+	  the link in the (writable) log directory.
+	*/
+	if (is_reparse_point(path))
+	{
+		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
+		SetLastError(ERROR_REPARSE);
+		return INVALID_HANDLE_VALUE;
+	}
+
 	const LARGE_INTEGER offset = { 0 };
 	HANDLE ret = CreateFile(path, FILE_WRITE_DATA, sharing, attributes, disposition, flags, 0);
 	if (ret != INVALID_HANDLE_VALUE)
@@ -256,6 +269,13 @@ static void rotated_filename(TCHAR* path, TCHAR* rotated, unsigned long rotated_
 void rotate_file(TCHAR* service_name, TCHAR* path, unsigned long seconds, unsigned long delay, unsigned long low, unsigned long high, bool copy_and_truncate)
 {
 	unsigned long error;
+
+	/* Never rotate through a symlink/junction. */
+	if (is_reparse_point(path))
+	{
+		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_ROTATE_FILE_FAILED, service_name, path, _T("is_reparse_point()"), path, _T("Refusing to rotate a reparse point (symlink/junction)"), 0);
+		return;
+	}
 
 	/* Now. */
 	SYSTEMTIME st;
@@ -410,6 +430,11 @@ int get_output_handles(nssm_service_t* service, STARTUPINFO* si)
 	/* stdin */
 	if (service->stdin_path[0])
 	{
+		if (is_reparse_point(service->stdin_path))
+		{
+			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, service->stdin_path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
+			return 2;
+		}
 		si->hStdInput = CreateFile(service->stdin_path, FILE_READ_DATA, service->stdin_sharing, 0, service->stdin_disposition, service->stdin_flags, 0);
 		if (si->hStdInput == INVALID_HANDLE_VALUE)
 		{
@@ -796,7 +821,13 @@ unsigned long WINAPI log_and_rotate(void* arg)
 					close_handle(&logger->write_handle);
 					bool ok = true;
 					TCHAR* function;
-					if (logger->copy_and_truncate)
+					if (is_reparse_point(logger->path))
+					{
+						/* Refuse to rotate through a symlink/junction. */
+						function = _T("is_reparse_point()");
+						ok = false;
+					}
+					else if (logger->copy_and_truncate)
 					{
 						function = _T("CopyFile()");
 						if (CopyFile(logger->path, rotated, TRUE))

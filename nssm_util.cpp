@@ -168,6 +168,30 @@ int quote(const TCHAR* unquoted, TCHAR* buffer, size_t buflen)
 	return 0;
 }
 
+int expand_string(const TCHAR* src, TCHAR* dst, unsigned long dst_cch)
+{
+	if (!src || !dst || !dst_cch) return 1;
+
+	/* ExpandEnvironmentStrings()'s size argument is a TCHAR count, and its
+	   return value is the number of TCHARs required (including NUL). It will
+	   never write more than dst_cch TCHARs, so passing the capacity in TCHARs
+	   (not bytes) is what keeps this safe. */
+	unsigned long ret = ExpandEnvironmentStrings(src, dst, dst_cch);
+	if (!ret) return 2;
+	if (ret > dst_cch) return 3;
+	return 0;
+}
+
+bool is_reparse_point(const TCHAR* path)
+{
+	if (!path) return false;
+
+	DWORD attr = GetFileAttributes(path);
+	if (attr == INVALID_FILE_ATTRIBUTES) return false;
+
+	return (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
 /* Remove basename of a path. */
 void strip_basename(TCHAR* buffer)
 {
@@ -299,6 +323,8 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 		if (ret == 0 || ret == 2)
 		{
 			if (number >= _countof(set)) return 2;
+			/* Reject more groups than the fixed set[] array can hold. */
+			if (n >= (int)_countof(set)) return 2;
 			set[n].first = set[n].last = (int)number;
 
 			switch (*s)
@@ -319,6 +345,7 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 					s = end;
 					if (!*s || *s == _T(','))
 					{
+						if (number >= _countof(set)) return 2;
 						set[n].last = (int)number;
 						if (!*s) break;
 						n++;
@@ -338,7 +365,7 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 
 	for (i = 0; i <= n; i++)
 	{
-		for (int j = set[i].first; j <= set[i].last; j++) (__int64)* mask |= (1LL << (__int64)j);
+		for (int j = set[i].first; j <= set[i].last; j++) *mask |= (1LL << j);
 	}
 
 	return 0;

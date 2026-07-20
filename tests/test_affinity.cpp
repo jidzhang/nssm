@@ -140,3 +140,40 @@ TEST_CASE("affinity: roundtrip with comma separated", "[affinity]")
   REQUIRE(_tcscmp(output, _T("0,2,4")) == 0);
   HeapFree(GetProcessHeap(), 0, output);
 }
+
+/*
+  Security regression: affinity_string_to_mask() uses a fixed set[64] stack
+  array indexed by the number of comma/range groups. The index was never
+  bounds-checked, so >64 entries wrote past the array (stack overflow).
+*/
+TEST_CASE("affinity_string_to_mask: rejects more than 64 entries", "[affinity]")
+{
+  TCHAR buf[512];
+  buf[0] = _T('\0');
+  for (int i = 0; i < 65; i++)
+  {
+    _tcscat_s(buf, _countof(buf), _T("0"));
+    if (i + 1 < 65) _tcscat_s(buf, _countof(buf), _T(","));
+  }
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(buf, &mask) != 0);
+}
+
+TEST_CASE("affinity_string_to_mask: rejects range endpoint >= 64", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("0-100"), &mask) != 0);
+}
+
+TEST_CASE("affinity_string_to_mask: rejects single value >= 64", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("100"), &mask) != 0);
+}
+
+TEST_CASE("affinity_string_to_mask: full range 0-63 accepted", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("0-63"), &mask) == 0);
+  REQUIRE(mask == ~0LL);
+}

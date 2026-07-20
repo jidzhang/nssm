@@ -109,6 +109,118 @@ const TCHAR* nssm_exe()
 	return imageargv0;
 }
 
+/*
+  Subcommand handlers.  Each consumes (argc, argv) - the original, untrimmed
+  arguments - and exits the process via nssm_exit(); none of them return.
+*/
+static void cmd_start(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(NSSM_SERVICE_CONTROL_START, argc - 2, argv + 2));
+}
+
+static void cmd_stop(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(SERVICE_CONTROL_STOP, argc - 2, argv + 2));
+}
+
+static void cmd_restart(int argc, TCHAR** argv)
+{
+	int ret = control_service(SERVICE_CONTROL_STOP, argc - 2, argv + 2);
+	if (ret) nssm_exit(ret);
+	nssm_exit(control_service(NSSM_SERVICE_CONTROL_START, argc - 2, argv + 2));
+}
+
+static void cmd_pause(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(SERVICE_CONTROL_PAUSE, argc - 2, argv + 2));
+}
+
+static void cmd_continue(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(SERVICE_CONTROL_CONTINUE, argc - 2, argv + 2));
+}
+
+static void cmd_status(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(SERVICE_CONTROL_INTERROGATE, argc - 2, argv + 2));
+}
+
+static void cmd_statuscode(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(SERVICE_CONTROL_INTERROGATE, argc - 2, argv + 2, true));
+}
+
+static void cmd_rotate(int argc, TCHAR** argv)
+{
+	nssm_exit(control_service(NSSM_SERVICE_CONTROL_ROTATE, argc - 2, argv + 2));
+}
+
+static void cmd_install(int argc, TCHAR** argv)
+{
+	if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_INSTALL));
+	create_messages();
+	nssm_exit(pre_install_service(argc - 2, argv + 2));
+}
+
+static void cmd_edit(int argc, TCHAR** argv)
+{
+	int ret = pre_edit_service(argc - 1, argv + 1);
+	if (ret == 3 && !is_admin && argc == 3) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_EDIT));
+	/* There might be a password here. */
+	for (int i = 0; i < argc; i++) SecureZeroMemory(argv[i], _tcslen(argv[i]) * sizeof(TCHAR));
+	nssm_exit(ret);
+}
+
+static void cmd_list(int argc, TCHAR** argv)
+{
+	nssm_exit(list_nssm_services(argc - 2, argv + 2));
+}
+
+static void cmd_processes(int argc, TCHAR** argv)
+{
+	nssm_exit(service_process_tree(argc - 2, argv + 2));
+}
+
+static void cmd_remove(int argc, TCHAR** argv)
+{
+	if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_REMOVE));
+	nssm_exit(pre_remove_service(argc - 2, argv + 2));
+}
+
+/*
+  Dispatch table for subcommands.  Each handler decides whether it needs
+  elevation and calls nssm_exit() itself, so it never returns to the caller.
+  Adding a new subcommand is a one-line change.
+*/
+static const struct
+{
+	const TCHAR* name;
+	void (*handler)(int argc, TCHAR** argv);
+}
+commands[] =
+{
+	{ _T("start"),       cmd_start       },
+	{ _T("stop"),        cmd_stop        },
+	{ _T("restart"),     cmd_restart     },
+	{ _T("pause"),       cmd_pause       },
+	{ _T("continue"),    cmd_continue    },
+	{ _T("status"),      cmd_status      },
+	{ _T("statuscode"),  cmd_statuscode  },
+	{ _T("rotate"),      cmd_rotate      },
+	{ _T("install"),     cmd_install     },
+	{ _T("edit"),        cmd_edit        },
+	{ _T("get"),         cmd_edit        },
+	{ _T("set"),         cmd_edit        },
+	{ _T("reset"),       cmd_edit        },
+	{ _T("unset"),       cmd_edit        },
+	{ _T("dump"),        cmd_edit        },
+	{ _T("list"),        cmd_list        },
+	{ _T("processes"),   cmd_processes   },
+	{ _T("remove"),      cmd_remove      },
+	{ _T("delete"),      cmd_remove      },
+	{ 0, 0 }
+};
+
 int _tmain(int argc, TCHAR** argv)
 {
 	if (check_console()) setup_utf8();
@@ -126,52 +238,22 @@ int _tmain(int argc, TCHAR** argv)
 	GetModuleFileName(0, imagepath, _countof(imagepath));
 	PathQuoteSpaces(imagepath);
 
-	/* Elevate */
 	if (argc > 1)
 	{
-		/*
-		  Valid commands are:
-		  start, stop, pause, continue, install, edit, get, set, reset, unset, remove
-		  status, statuscode, rotate, list, processes, version
-		*/
 		if (is_version(argv[1]))
 		{
 			_tprintf(_T("%s %s %s %s\n"), NSSM, NSSM_VERSION, NSSM_CONFIGURATION, NSSM_DATE);
 			nssm_exit(0);
 		}
-		if (str_equiv(argv[1], _T("start"))) nssm_exit(control_service(NSSM_SERVICE_CONTROL_START, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("stop"))) nssm_exit(control_service(SERVICE_CONTROL_STOP, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("restart")))
+
+		for (int i = 0; commands[i].name; i++)
 		{
-			int ret = control_service(SERVICE_CONTROL_STOP, argc - 2, argv + 2);
-			if (ret) nssm_exit(ret);
-			nssm_exit(control_service(NSSM_SERVICE_CONTROL_START, argc - 2, argv + 2));
-		}
-		if (str_equiv(argv[1], _T("pause"))) nssm_exit(control_service(SERVICE_CONTROL_PAUSE, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("continue"))) nssm_exit(control_service(SERVICE_CONTROL_CONTINUE, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("status"))) nssm_exit(control_service(SERVICE_CONTROL_INTERROGATE, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("statuscode"))) nssm_exit(control_service(SERVICE_CONTROL_INTERROGATE, argc - 2, argv + 2, true));
-		if (str_equiv(argv[1], _T("rotate"))) nssm_exit(control_service(NSSM_SERVICE_CONTROL_ROTATE, argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("install")))
-		{
-			if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_INSTALL));
-			create_messages();
-			nssm_exit(pre_install_service(argc - 2, argv + 2));
-		}
-		if (str_equiv(argv[1], _T("edit")) || str_equiv(argv[1], _T("get")) || str_equiv(argv[1], _T("set")) || str_equiv(argv[1], _T("reset")) || str_equiv(argv[1], _T("unset")) || str_equiv(argv[1], _T("dump")))
-		{
-			int ret = pre_edit_service(argc - 1, argv + 1);
-			if (ret == 3 && !is_admin && argc == 3) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_EDIT));
-			/* There might be a password here. */
-			for (int i = 0; i < argc; i++) SecureZeroMemory(argv[i], _tcslen(argv[i]) * sizeof(TCHAR));
-			nssm_exit(ret);
-		}
-		if (str_equiv(argv[1], _T("list"))) nssm_exit(list_nssm_services(argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("processes"))) nssm_exit(service_process_tree(argc - 2, argv + 2));
-		if (str_equiv(argv[1], _T("remove")) || str_equiv(argv[1], _T("delete")))
-		{
-			if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_REMOVE));
-			nssm_exit(pre_remove_service(argc - 2, argv + 2));
+			if (str_equiv(argv[1], commands[i].name))
+			{
+				commands[i].handler(argc, argv);
+				/* handlers should call nssm_exit() themselves; fall-through is a bug. */
+				nssm_exit(100);
+			}
 		}
 	}
 
