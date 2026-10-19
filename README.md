@@ -1041,6 +1041,21 @@ If not on a tagged commit the version will show as prerelease.
 NSSM includes a unit test suite (catch2) and an integration test suite
 (Pester 3.4, which ships inbox on Windows 10).
 
+All build and test entry points live in the repository root. Bats under
+`tests\`, `tests\integration\` and `demo\` are internal helpers invoked by
+these scripts, not intended for direct use.
+
+| Command | Purpose | Admin |
+|---------|---------|-------|
+| `build.bat [Release\|Debug] [x64\|Win32]` | Production build (VS2019+, located via vswhere) | No |
+| `build_vs2008.bat` | VS2008 compile check (Release Win32) | No |
+| `run_unit_tests.bat [x64\|x86]` | Build + run unit tests for one architecture | No |
+| `run_all_tests.bat` | Unit tests (x86 + x64) + integration tests | Yes |
+| `run_integration_tests.bat [args]` | Integration tests only (e.g. `-SkipBuild`, `-Tests Lifecycle`) | Yes |
+| `verify_vs2008.bat` | VS2008 build + demo service install/start/stop/remove | Yes |
+| `release.bat <tag> [notes.md]` | Build the release binaries with VS2008 (both platforms) and publish a GitHub release; `<tag>` must point at HEAD | No |
+| `clean.bat` | Remove all build and test artifacts | No |
+
 To build and run all tests from a single command:
 
 ```cmd
@@ -1051,8 +1066,9 @@ This will:
 
 1. Build and run unit tests for **both x86 and x64** architectures
    (requires VS2019+ with both toolsets installed).
-   60 tests covering utility functions, string operations,
-   path handling, quoting, priority parsing and CPU affinity parsing.
+   76 tests covering utility functions, string operations,
+   path handling, quoting, priority parsing, CPU affinity parsing
+   and registry string reading.
 2. Build NSSM Release for **both Win32 and x64** platforms.
 3. Run integration tests against each platform's `nssm.exe`,
    covering service lifecycle (install, start, stop, restart, remove),
