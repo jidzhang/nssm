@@ -19,6 +19,7 @@ typedef struct
 /* Are two strings case-insensitively equivalent? */
 int str_equiv(const TCHAR* a, const TCHAR* b)
 {
+	if (!a || !b) return 0;
 	size_t len = _tcslen(a);
 	if (_tcslen(b) != len) return 0;
 	if (_tcsnicmp(a, b, len)) return 0;
@@ -28,10 +29,10 @@ int str_equiv(const TCHAR* a, const TCHAR* b)
 /* Convert a string to a number. */
 int str_number(const TCHAR* string, unsigned long* number, TCHAR** bogus)
 {
-	if (!string) return 1;
+	if (!string || !number || !bogus) return 1;
 
 	*number = _tcstoul(string, bogus, 0);
-	if (**bogus) return 2;
+	if (!*bogus || **bogus) return 2;
 
 	return 0;
 }
@@ -39,6 +40,7 @@ int str_number(const TCHAR* string, unsigned long* number, TCHAR** bogus)
 int str_number(const TCHAR* string, unsigned long* number)
 {
 	TCHAR* bogus;
+	if (!number) return 1;
 	return str_number(string, number, &bogus);
 }
 
@@ -170,7 +172,11 @@ int quote(const TCHAR* unquoted, TCHAR* buffer, size_t buflen)
 
 int expand_string(const TCHAR* src, TCHAR* dst, unsigned long dst_cch)
 {
-	if (!src || !dst || !dst_cch) return 1;
+	if (!src || !dst || !dst_cch)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 1;
+	}
 
 	/* ExpandEnvironmentStrings()'s size argument is a TCHAR count, and its
 	   return value is the number of TCHARs required (including NUL). It will
@@ -178,7 +184,11 @@ int expand_string(const TCHAR* src, TCHAR* dst, unsigned long dst_cch)
 	   (not bytes) is what keeps this safe. */
 	unsigned long ret = ExpandEnvironmentStrings(src, dst, dst_cch);
 	if (!ret) return 2;
-	if (ret > dst_cch) return 3;
+	if (ret > dst_cch)
+	{
+		SetLastError(ERROR_INSUFFICIENT_BUFFER);
+		return 3;
+	}
 	return 0;
 }
 
@@ -318,10 +328,14 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 
 	while (*s)
 	{
+		TCHAR* token = s;
 		ret = str_number(s, &number, &end);
 		s = end;
 		if (ret == 0 || ret == 2)
 		{
+			/* An empty group ("1,,2" or ",1") consumes no digits; reject it
+			   rather than silently treating it as CPU 0. */
+			if (end == token) return 4;
 			if (number >= _countof(set)) return 2;
 			/* Reject more groups than the fixed set[] array can hold. */
 			if (n >= (int)_countof(set)) return 2;
@@ -347,6 +361,8 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 					{
 						if (number >= _countof(set)) return 2;
 						set[n].last = (int)number;
+						/* Reject a reversed range such as "5-2". */
+						if (set[n].last < set[n].first) return 3;
 						if (!*s) break;
 						n++;
 						s++;
@@ -365,7 +381,10 @@ int affinity_string_to_mask(TCHAR* string, __int64* mask)
 
 	for (i = 0; i <= n; i++)
 	{
-		for (int j = set[i].first; j <= set[i].last; j++) *mask |= (1LL << j);
+		/* A trailing comma leaves an unused trailing group; skip it rather
+		   than shifting by -1. */
+		if (set[i].first < 0) continue;
+		for (int j = set[i].first; j <= set[i].last; j++) *mask |= ((__int64)(1Ui64 << j));
 	}
 
 	return 0;

@@ -177,3 +177,37 @@ TEST_CASE("affinity_string_to_mask: full range 0-63 accepted", "[affinity]")
   REQUIRE(affinity_string_to_mask(_T("0-63"), &mask) == 0);
   REQUIRE(mask == ~0LL);
 }
+
+/*
+  A trailing comma used to leave an unused {-1,-1} group in set[], which the
+  final loop shifted with (1 << -1) - undefined behaviour that set a phantom
+  bit. Trailing separators are now tolerated and empty trailing groups skipped.
+*/
+TEST_CASE("affinity_string_to_mask: trailing comma tolerated, no phantom bit", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("0,1,"), &mask) == 0);
+  REQUIRE(mask == 3LL);
+}
+
+/*
+  An empty group between separators ("1,,2", ",1") used to be parsed as CPU 0
+  because _tcstoul() on a non-digit returns 0 without consuming input.
+*/
+TEST_CASE("affinity_string_to_mask: rejects empty group between separators", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("1,,2"), &mask) == 4);
+  REQUIRE(affinity_string_to_mask(_T(",1"), &mask) == 4);
+  REQUIRE(affinity_string_to_mask(_T("1,,"), &mask) == 4);
+}
+
+/*
+  A reversed range ("5-2") used to loop from 5 down to 2, setting nothing, and
+  return success with an empty mask.
+*/
+TEST_CASE("affinity_string_to_mask: rejects reversed range", "[affinity]")
+{
+  __int64 mask = 0;
+  REQUIRE(affinity_string_to_mask(_T("5-2"), &mask) == 3);
+}

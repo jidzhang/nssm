@@ -1697,7 +1697,7 @@ void WINAPI service_main(unsigned long argc, TCHAR** argv)
 
 	if (argc > 1 && str_equiv(argv[1], _T("debug")))
 	{
-		bool await_debugger = true;
+		volatile bool await_debugger = true;
 		while (await_debugger) Sleep(1000);
 	}
 

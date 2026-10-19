@@ -333,17 +333,17 @@ static int get_environment(TCHAR* service_name, HKEY key, TCHAR* name, tbuffer& 
 
 int get_string(HKEY key, TCHAR* value, TCHAR* data, unsigned long datalen, bool expand, bool sanitise, bool must_exist)
 {
-	TCHAR* buffer = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, datalen);
+	TCHAR* buffer = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, datalen * sizeof(TCHAR));
 	if (!buffer)
 	{
 		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_OUT_OF_MEMORY, value, _T("get_string()"), 0);
 		return 1;
 	}
 
-	ZeroMemory(data, datalen);
+	ZeroMemory(data, datalen * sizeof(TCHAR));
 
 	unsigned long type = REG_EXPAND_SZ;
-	unsigned long buflen = datalen;
+	unsigned long buflen = datalen * sizeof(TCHAR);
 
 	unsigned long ret = RegQueryValueEx(key, value, 0, &type, (unsigned char*)buffer, &buflen);
 	if (ret != ERROR_SUCCESS)
@@ -372,12 +372,14 @@ int get_string(HKEY key, TCHAR* value, TCHAR* data, unsigned long datalen, bool 
 	if (type != REG_EXPAND_SZ)
 	{
 		memmove(data, buffer, buflen);
+		/* Guarantee termination even if a malformed value filled the buffer with no NUL. */
+		data[datalen - 1] = _T('\0');
 		HeapFree(GetProcessHeap(), 0, buffer);
 		return 0;
 	}
 
-	/* datalen is in bytes; expand_string() takes a TCHAR count. */
-	if (expand_string((TCHAR*)buffer, data, datalen / sizeof(TCHAR)))
+	/* datalen is a TCHAR count, which is what expand_string() takes. */
+	if (expand_string((TCHAR*)buffer, data, datalen))
 	{
 		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_EXPANDENVIRONMENTSTRINGS_FAILED, buffer, error_string(GetLastError()), 0);
 		HeapFree(GetProcessHeap(), 0, buffer);
@@ -852,20 +854,20 @@ int get_parameters(nssm_service_t* service, STARTUPINFO* si)
 	if (si) set_service_environment(service);
 
 	/* Try to get executable file - MUST succeed */
-	if (get_string(key, NSSM_REG_EXE, service->exe, sizeof(service->exe), expand, false, true))
+	if (get_string(key, NSSM_REG_EXE, service->exe, _countof(service->exe), expand, false, true))
 	{
 		return 3;
 	}
 
 	/* Try to get flags - may fail and we don't care */
-	if (get_string(key, NSSM_REG_FLAGS, service->flags, sizeof(service->flags), expand, false, true))
+	if (get_string(key, NSSM_REG_FLAGS, service->flags, _countof(service->flags), expand, false, true))
 	{
 		log_event(EVENTLOG_WARNING_TYPE, NSSM_EVENT_NO_FLAGS, NSSM_REG_FLAGS, service->name, service->exe, 0);
 		ZeroMemory(service->flags, sizeof(service->flags));
 	}
 
 	/* Try to get startup directory - may fail and we fall back to a default */
-	if (get_string(key, NSSM_REG_DIR, service->dir, sizeof(service->dir), expand, true, true) || !service->dir[0])
+	if (get_string(key, NSSM_REG_DIR, service->dir, _countof(service->dir), expand, true, true) || !service->dir[0])
 	{
 		_sntprintf_s(service->dir, _countof(service->dir), _TRUNCATE, _T("%s"), service->exe);
 		strip_basename(service->dir);
@@ -884,7 +886,7 @@ int get_parameters(nssm_service_t* service, STARTUPINFO* si)
 
 	/* Try to get processor affinity - may fail. */
 	TCHAR buffer[512];
-	if (get_string(key, NSSM_REG_AFFINITY, buffer, sizeof(buffer), false, false, false) || !buffer[0]) service->affinity = 0LL;
+	if (get_string(key, NSSM_REG_AFFINITY, buffer, _countof(buffer), false, false, false) || !buffer[0]) service->affinity = 0LL;
 	else if (affinity_string_to_mask(buffer, &service->affinity))
 	{
 		log_event(EVENTLOG_WARNING_TYPE, NSSM_EVENT_BOGUS_AFFINITY_MASK, service->name, buffer);
@@ -1137,7 +1139,7 @@ int get_hook(const TCHAR* service_name, const TCHAR* hook_event, const TCHAR* ho
 	{
 		if (error == ERROR_FILE_NOT_FOUND)
 		{
-			ZeroMemory(buffer, buflen);
+			ZeroMemory(buffer, buflen * sizeof(TCHAR));
 			return 0;
 		}
 		return 1;

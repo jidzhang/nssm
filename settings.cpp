@@ -129,7 +129,7 @@ static int setting_get_string(const TCHAR* service_name, void* param, const TCHA
 	HKEY key = (HKEY)param;
 	TCHAR buffer[VALUE_LENGTH];
 
-	if (get_string(key, (TCHAR*)name, (TCHAR*)buffer, (unsigned long)sizeof(buffer), false, false, false)) return -1;
+	if (get_string(key, (TCHAR*)name, (TCHAR*)buffer, (unsigned long)_countof(buffer), false, false, false)) return -1;
 
 	return value_from_string(name, value, buffer);
 }
@@ -349,7 +349,7 @@ static int setting_get_hook(const TCHAR* service_name, void* param, const TCHAR*
 	if (!split_hook_name(additional, hook_event, hook_action)) return -1;
 
 	TCHAR cmd[CMD_LENGTH];
-	if (get_hook(service_name, hook_event, hook_action, cmd, sizeof(cmd))) return -1;
+	if (get_hook(service_name, hook_event, hook_action, cmd, _countof(cmd))) return -1;
 
 	value_from_string(name, value, cmd);
 
@@ -478,7 +478,7 @@ static int setting_get_affinity(const TCHAR* service_name, void* param, const TC
 		return -1;
 	}
 
-	if (get_string(key, (TCHAR*)name, buf, buflen, false, false, true))
+	if (get_string(key, (TCHAR*)name, buf, buflen / sizeof(TCHAR), false, false, true))
 	{
 		return -1;
 	}

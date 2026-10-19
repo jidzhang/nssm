@@ -49,6 +49,7 @@ int create_messages();
 int create_parameters(nssm_service_t*, bool);
 int create_exit_action(TCHAR*, const TCHAR*, bool);
 int get_environment(TCHAR*, HKEY, TCHAR*, TCHAR**, unsigned long*);
+/* datalen is a TCHAR count (pass _countof(buffer), not sizeof(buffer)). */
 int get_string(HKEY, TCHAR*, TCHAR*, unsigned long, bool, bool, bool);
 int get_string(HKEY, TCHAR*, TCHAR*, unsigned long, bool);
 int expand_parameter(HKEY, TCHAR*, TCHAR*, unsigned long, bool, bool);
@@ -69,6 +70,7 @@ int get_io_parameters(nssm_service_t*, HKEY);
 int get_parameters(nssm_service_t*, STARTUPINFO*);
 int get_exit_action(const TCHAR*, unsigned long*, TCHAR*, bool*);
 int set_hook(const TCHAR*, const TCHAR*, const TCHAR*, TCHAR*);
+/* buflen is a TCHAR count. */
 int get_hook(const TCHAR*, const TCHAR*, const TCHAR*, TCHAR*, unsigned long);
 
 #endif

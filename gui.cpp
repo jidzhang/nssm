@@ -1392,7 +1392,7 @@ INT_PTR CALLBACK nssm_dlg(HWND window, UINT message, WPARAM w, LPARAM l)
 				{
 					const TCHAR* hook_action = hook_action_strings[j];
 					if (!valid_hook_name(hook_event, hook_action, true)) continue;
-					if (get_hook(service->name, hook_event, hook_action, cmd, sizeof(cmd))) continue;
+					if (get_hook(service->name, hook_event, hook_action, cmd, _countof(cmd))) continue;
 					if (hook_env(hook_event, hook_action, hook_name, _countof(hook_name)) < 0) continue;
 					SetEnvironmentVariable(hook_name, cmd);
 				}

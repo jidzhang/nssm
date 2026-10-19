@@ -14,24 +14,22 @@ void nssm_exit(int status)
 	unsetup_utf8();
 	exit(status);
 }
-
-/* User requested us to print our version. */
-static bool is_version(const TCHAR* s)
-{
-	if (!s || !*s) return false;
-	/* /version */
-	if (*s == '/') s++;
-	else if (*s == '-')
-	{
-		/* -v, -V, -version, --version */
-		s++;
-		if (*s == '-') s++;
-		else if (str_equiv(s, _T("v"))) return true;
-	}
-	if (str_equiv(s, _T("version"))) return true;
-	return false;
-}
-
+
+/* User requested us to print our version. */
+static bool is_version(const TCHAR* s)
+{
+	if (!s || !*s) return false;
+	/* /version, /v, -v, -V, -version, --version */
+	if (*s == '/' || *s == '-')
+	{
+		s++;
+		if (*s == '-') s++;
+		else if (str_equiv(s, _T("v"))) return true;
+	}
+	if (str_equiv(s, _T("version"))) return true;
+	return false;
+}
+
 
 /* How to use me correctly */
 int usage(int ret)
@@ -90,7 +88,7 @@ int num_cpus()
 {
 	DWORD_PTR i, affinity, system_affinity;
 	if (!GetProcessAffinityMask(GetCurrentProcess(), &affinity, &system_affinity)) return 64;
-	for (i = 0; system_affinity & (1LL << i); i++) if (i == 64) break;
+	for (i = 0; system_affinity & ((__int64)(1Ui64 << i)); i++) if (i == 64) break;
 	return (int)i;
 }
 

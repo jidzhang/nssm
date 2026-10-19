@@ -237,9 +237,23 @@ HANDLE write_to_file(TCHAR* path, unsigned long sharing, SECURITY_ATTRIBUTES* at
 	}
 
 	const LARGE_INTEGER offset = { 0 };
-	HANDLE ret = CreateFile(path, FILE_WRITE_DATA, sharing, attributes, disposition, flags, 0);
+	/*
+	  FILE_FLAG_OPEN_REPARSE_POINT makes CreateFile() open the final path
+	  component itself instead of following a symlink/junction planted between
+	  the is_reparse_point() check above and this call.  The handle is then
+	  verified before any write goes through it.
+	*/
+	HANDLE ret = CreateFile(path, FILE_WRITE_DATA, sharing, attributes, disposition, flags | FILE_FLAG_OPEN_REPARSE_POINT, 0);
 	if (ret != INVALID_HANDLE_VALUE)
 	{
+		BY_HANDLE_FILE_INFORMATION info;
+		if (! GetFileInformationByHandle(ret, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		{
+			CloseHandle(ret);
+			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
+			SetLastError(ERROR_REPARSE);
+			return INVALID_HANDLE_VALUE;
+		}
 		if (SetFilePointerEx(ret, offset, 0, FILE_END)) SetEndOfFile(ret);
 		return ret;
 	}
@@ -342,9 +356,13 @@ void rotate_file(TCHAR* service_name, TCHAR* path, unsigned long seconds, unsign
 		if (CopyFile(path, rotated, TRUE))
 		{
 			HandleGuard trunc(write_to_file(path, NSSM_STDOUT_SHARING, 0, NSSM_STDOUT_DISPOSITION, NSSM_STDOUT_FLAGS));
-			Sleep(delay);
-			SetFilePointer(trunc, 0, 0, FILE_BEGIN);
-			SetEndOfFile(trunc);
+			if (! trunc) ok = false;
+			else
+			{
+				Sleep(delay);
+				SetFilePointer(trunc, 0, 0, FILE_BEGIN);
+				SetEndOfFile(trunc);
+			}
 		}
 		else ok = false;
 	}
@@ -392,7 +410,7 @@ struct stream_config {
 */
 static int setup_output_stream(nssm_service_t* service, stream_config* cfg, HANDLE* startup_handle)
 {
-	if (service->rotate_files) rotate_file(service->name, cfg->path, service->rotate_seconds, service->rotate_bytes_low, service->rotate_bytes_high, service->rotate_delay, cfg->copy_and_truncate);
+	if (service->rotate_files) rotate_file(service->name, cfg->path, service->rotate_seconds, service->rotate_delay, service->rotate_bytes_low, service->rotate_bytes_high, cfg->copy_and_truncate);
 
 	HANDLE handle = write_to_file(cfg->path, cfg->sharing, 0, cfg->disposition, cfg->flags);
 	if (handle == INVALID_HANDLE_VALUE) return cfg->error_code;
@@ -435,12 +453,25 @@ int get_output_handles(nssm_service_t* service, STARTUPINFO* si)
 			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, service->stdin_path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
 			return 2;
 		}
-		si->hStdInput = CreateFile(service->stdin_path, FILE_READ_DATA, service->stdin_sharing, 0, service->stdin_disposition, service->stdin_flags, 0);
-		if (si->hStdInput == INVALID_HANDLE_VALUE)
+		/*
+		  Same race protection as write_to_file(): open the final path
+		  component itself and verify the handle before using it.
+		*/
+		HANDLE stdin_handle = CreateFile(service->stdin_path, FILE_READ_DATA, service->stdin_sharing, 0, service->stdin_disposition, service->stdin_flags | FILE_FLAG_OPEN_REPARSE_POINT, 0);
+		if (stdin_handle == INVALID_HANDLE_VALUE)
 		{
 			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, service->stdin_path, error_string(GetLastError()), 0);
 			return 2;
 		}
+
+		BY_HANDLE_FILE_INFORMATION info;
+		if (! GetFileInformationByHandle(stdin_handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		{
+			CloseHandle(stdin_handle);
+			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, service->stdin_path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
+			return 2;
+		}
+		si->hStdInput = stdin_handle;
 
 		inherit_handles = true;
 	}
@@ -833,10 +864,14 @@ unsigned long WINAPI log_and_rotate(void* arg)
 						if (CopyFile(logger->path, rotated, TRUE))
 						{
 							HANDLE file = write_to_file(logger->path, NSSM_STDOUT_SHARING, 0, NSSM_STDOUT_DISPOSITION, NSSM_STDOUT_FLAGS);
-							Sleep(logger->rotate_delay);
-							SetFilePointer(file, 0, 0, FILE_BEGIN);
-							SetEndOfFile(file);
-							CloseHandle(file);
+							if (file == INVALID_HANDLE_VALUE) ok = false;
+							else
+							{
+								Sleep(logger->rotate_delay);
+								SetFilePointer(file, 0, 0, FILE_BEGIN);
+								SetEndOfFile(file);
+								CloseHandle(file);
+							}
 						}
 						else ok = false;
 					}

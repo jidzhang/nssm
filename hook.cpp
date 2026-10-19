@@ -81,11 +81,11 @@ static void set_hook_runtime(TCHAR* v, FILETIME* start, FILETIME* now)
 	SetEnvironmentVariable(v, _T(""));
 }
 
-static void add_thread_handle(hook_thread_t* hook_threads, HANDLE thread_handle, TCHAR* name)
+static void add_thread_handle(hook_thread_t* hook_threads, HANDLE thread_handle, const TCHAR* name)
 {
 	if (!hook_threads) return;
 	/* Defensive: callers may pass a NULL name if HeapAlloc(hook->name) failed. */
-	if (!name) name = _T("hook");
+	const TCHAR* safe_name = name ? name : _T("hook");
 
 	int num_threads = hook_threads->num_threads + 1;
 	ScopedHeapBuffer<hook_thread_data_t> data(num_threads);
@@ -97,7 +97,7 @@ static void add_thread_handle(hook_thread_t* hook_threads, HANDLE thread_handle,
 
 	int i;
 	for (i = 0; i < hook_threads->num_threads; i++) memmove(&data[i], &hook_threads->data[i], sizeof(data[i]));
-	memmove(data[i].name, name, sizeof(data[i].name));
+	_tcsncpy_s(data[i].name, _countof(data[i].name), safe_name, _TRUNCATE);
 	data[i].thread_handle = thread_handle;
 
 	if (hook_threads->data) HeapFree(GetProcessHeap(), 0, hook_threads->data);
@@ -354,7 +354,7 @@ int nssm_hook(hook_thread_t* hook_threads, nssm_service_t* service, TCHAR* hook_
 	SetEnvironmentVariable(NSSM_HOOK_ENV_COMMAND_LINE, app);
 
 	TCHAR cmd[CMD_LENGTH];
-	if (get_hook(service->name, hook_event, hook_action, cmd, sizeof(cmd)))
+	if (get_hook(service->name, hook_event, hook_action, cmd, _countof(cmd)))
 	{
 		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_GET_HOOK_FAILED, hook_event, hook_action, service->name, 0);
 		unset_service_environment(service);
