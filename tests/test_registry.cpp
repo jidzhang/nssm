@@ -13,6 +13,7 @@
 
 /* nssm.h first: it defines _WIN32_WINNT before including <windows.h>. */
 #include "../nssm.h"
+#include "../guards.h"
 #include "../registry.h"
 
 /* ---- Stubs for symbols registry.cpp references from other TUs ---- */
@@ -64,26 +65,30 @@ const TCHAR* nssm_unquoted_imagepath()
 
 static const TCHAR* TEST_KEY = _T("Software\\NSSM-UnitTest");
 
+/* Wraps the product's RegistryKeyGuard and deletes the key on teardown. */
 class RegKeyGuard
 {
-	HKEY m_key;
+	RegistryKeyGuard m_key;
 	bool m_open;
 public:
-	RegKeyGuard() : m_key(0), m_open(false) {}
+	RegKeyGuard() : m_open(false) {}
 	~RegKeyGuard()
 	{
 		if (m_open)
 		{
-			RegCloseKey(m_key);
+			m_key.close();
 			RegDeleteKey(HKEY_CURRENT_USER, TEST_KEY);
 		}
 	}
 	bool create()
 	{
-		m_open = RegCreateKeyEx(HKEY_CURRENT_USER, (TCHAR*)TEST_KEY, 0, 0, 0, KEY_ALL_ACCESS, 0, &m_key, 0) == ERROR_SUCCESS;
-		return m_open;
+		HKEY raw;
+		if (RegCreateKeyEx(HKEY_CURRENT_USER, (TCHAR*)TEST_KEY, 0, 0, 0, KEY_ALL_ACCESS, 0, &raw, 0) != ERROR_SUCCESS) return false;
+		m_key.reset(raw);
+		m_open = true;
+		return true;
 	}
-	HKEY key() { return m_key; }
+	HKEY key() { return m_key.get(); }
 };
 
 static void fill(TCHAR* s, size_t n, TCHAR c)

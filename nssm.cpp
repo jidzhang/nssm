@@ -20,14 +20,9 @@ static bool is_version(const TCHAR* s)
 {
 	if (!s || !*s) return false;
 	/* /version, /v, -v, -V, -version, --version */
-	if (*s == '/' || *s == '-')
-	{
-		s++;
-		if (*s == '-') s++;
-		else if (str_equiv(s, _T("v"))) return true;
-	}
-	if (str_equiv(s, _T("version"))) return true;
-	return false;
+	if (*s == _T('/') || *s == _T('-')) s++;
+	if (*s == _T('-')) s++;
+	return str_equiv(s, _T("v")) || str_equiv(s, _T("version"));
 }
 
 

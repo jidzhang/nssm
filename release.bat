@@ -23,12 +23,8 @@ set VER=%TAG:v=%
 
 where git >nul 2>&1 || (echo [ERROR] git not found & exit /b 1)
 where gh >nul 2>&1 || (echo [ERROR] gh not found. Install the GitHub CLI. & exit /b 1)
-if not defined VS90COMNTOOLS (
-    echo [ERROR] VS90COMNTOOLS not set. Is VS2008 installed?
-    exit /b 1
-)
-set "DEVENV=%VS90COMNTOOLS%\..\IDE\devenv.com"
-if not exist "%DEVENV%" echo [ERROR] devenv.com not found: "%DEVENV%" & exit /b 1
+rem Toolchain discovery lives in build_vs2008.bat, which errors out clearly
+rem when VS2008 is missing.
 
 rem Refuse to build from a dirty tree.
 set DIRTY=
@@ -47,17 +43,16 @@ if not "%HEAD%"=="%TAGCOMMIT%" (
 )
 
 rem Full rebuild of both platforms; version.cmd regenerates version.h from the tag.
-echo Building VS2008 Release Win32 ...
-"%DEVENV%" nssm90.sln /rebuild "Release|Win32" >nul
-if errorlevel 1 (echo [FAILED] Release Win32 build & exit /b 1)
-echo Building VS2008 Release x64 ...
-"%DEVENV%" nssm90.sln /rebuild "Release|win64" >nul
-if errorlevel 1 (echo [FAILED] Release win64 build & exit /b 1)
+call build_vs2008.bat both || exit /b 1
 
-rem Verify the stamped version matches the tag (a prerelease suffix would
-rem mean the binaries were not built at the tag).
-for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item 'out\Release\win64\nssm.exe').VersionInfo.FileVersion"`) do set FILEVER64=%%v
-for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item 'out\Release\win32\nssm.exe').VersionInfo.FileVersion"`) do set FILEVER32=%%v
+rem Verify the stamped versions match the tag (a prerelease suffix would
+rem mean the binaries were not built at the tag); one PowerShell spawn
+rem prints both.
+set FILEVER64=
+set FILEVER32=
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item 'out\Release\win64\nssm.exe').VersionInfo.FileVersion; (Get-Item 'out\Release\win32\nssm.exe').VersionInfo.FileVersion"`) do (
+    if not defined FILEVER64 (set FILEVER64=%%v) else set FILEVER32=%%v
+)
 if not "%FILEVER64%"=="%VER%" (
     echo [ERROR] x64 FileVersion is "%FILEVER64%", expected "%VER%". Not publishing a prerelease.
     exit /b 1

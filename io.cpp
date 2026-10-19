@@ -221,6 +221,18 @@ int delete_createfile_parameter(HKEY key, TCHAR* prefix, TCHAR* suffix)
 	return 1;
 }
 
+/*
+  Is the file this handle refers to a reparse point?  Unlike
+  is_reparse_point() this is race-free: it asks about the very handle the
+  caller is about to use, not about the path as it looked earlier.
+*/
+static bool handle_is_reparse_point(HANDLE handle)
+{
+	BY_HANDLE_FILE_INFORMATION info;
+	if (! GetFileInformationByHandle(handle, &info)) return true;
+	return (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
 HANDLE write_to_file(TCHAR* path, unsigned long sharing, SECURITY_ATTRIBUTES* attributes, unsigned long disposition, unsigned long flags)
 {
 	/*
@@ -246,8 +258,7 @@ HANDLE write_to_file(TCHAR* path, unsigned long sharing, SECURITY_ATTRIBUTES* at
 	HANDLE ret = CreateFile(path, FILE_WRITE_DATA, sharing, attributes, disposition, flags | FILE_FLAG_OPEN_REPARSE_POINT, 0);
 	if (ret != INVALID_HANDLE_VALUE)
 	{
-		BY_HANDLE_FILE_INFORMATION info;
-		if (! GetFileInformationByHandle(ret, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		if (handle_is_reparse_point(ret))
 		{
 			CloseHandle(ret);
 			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
@@ -278,6 +289,23 @@ static void rotated_filename(TCHAR* path, TCHAR* rotated, unsigned long rotated_
 	_sntprintf_s(extension, _countof(extension), _TRUNCATE, _T("-%04u%02u%02uT%02u%02u%02u.%03u%s"), st->wYear, st->wMonth, st->wDay, st->wHour, st->wMinute, st->wSecond, st->wMilliseconds, ext);
 	*ext = _T('\0');
 	_sntprintf_s(rotated, rotated_len, _TRUNCATE, _T("%s%s"), buffer, extension);
+}
+
+/*
+  Copy the file then reopen and truncate the original.  Shared by the
+  offline (rotate_file) and online (log_and_rotate) rotation paths so the
+  reopen-failure handling cannot drift apart again.
+  Returns false, with LastError set by the failing call, on failure.
+*/
+static bool copy_and_truncate_file(TCHAR* path, TCHAR* rotated, unsigned long delay)
+{
+	if (! CopyFile(path, rotated, TRUE)) return false;
+	HandleGuard trunc(write_to_file(path, NSSM_STDOUT_SHARING, 0, NSSM_STDOUT_DISPOSITION, NSSM_STDOUT_FLAGS));
+	if (! trunc) return false;
+	Sleep(delay);
+	SetFilePointer(trunc, 0, 0, FILE_BEGIN);
+	SetEndOfFile(trunc);
+	return true;
 }
 
 void rotate_file(TCHAR* service_name, TCHAR* path, unsigned long seconds, unsigned long delay, unsigned long low, unsigned long high, bool copy_and_truncate)
@@ -353,18 +381,7 @@ void rotate_file(TCHAR* service_name, TCHAR* path, unsigned long seconds, unsign
 	if (copy_and_truncate)
 	{
 		function = _T("CopyFile()");
-		if (CopyFile(path, rotated, TRUE))
-		{
-			HandleGuard trunc(write_to_file(path, NSSM_STDOUT_SHARING, 0, NSSM_STDOUT_DISPOSITION, NSSM_STDOUT_FLAGS));
-			if (! trunc) ok = false;
-			else
-			{
-				Sleep(delay);
-				SetFilePointer(trunc, 0, 0, FILE_BEGIN);
-				SetEndOfFile(trunc);
-			}
-		}
-		else ok = false;
+		if (! copy_and_truncate_file(path, rotated, delay)) ok = false;
 	}
 	else
 	{
@@ -464,8 +481,7 @@ int get_output_handles(nssm_service_t* service, STARTUPINFO* si)
 			return 2;
 		}
 
-		BY_HANDLE_FILE_INFORMATION info;
-		if (! GetFileInformationByHandle(stdin_handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		if (handle_is_reparse_point(stdin_handle))
 		{
 			CloseHandle(stdin_handle);
 			log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_CREATEFILE_FAILED, service->stdin_path, _T("Refusing to open a reparse point (symlink/junction)"), 0);
@@ -861,19 +877,7 @@ unsigned long WINAPI log_and_rotate(void* arg)
 					else if (logger->copy_and_truncate)
 					{
 						function = _T("CopyFile()");
-						if (CopyFile(logger->path, rotated, TRUE))
-						{
-							HANDLE file = write_to_file(logger->path, NSSM_STDOUT_SHARING, 0, NSSM_STDOUT_DISPOSITION, NSSM_STDOUT_FLAGS);
-							if (file == INVALID_HANDLE_VALUE) ok = false;
-							else
-							{
-								Sleep(logger->rotate_delay);
-								SetFilePointer(file, 0, 0, FILE_BEGIN);
-								SetEndOfFile(file);
-								CloseHandle(file);
-							}
-						}
-						else ok = false;
+						if (! copy_and_truncate_file(logger->path, rotated, logger->rotate_delay)) ok = false;
 					}
 					else
 					{
