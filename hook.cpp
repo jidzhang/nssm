@@ -2,7 +2,7 @@
 
 typedef struct
 {
-	TCHAR* name;
+	TCHAR name[HOOK_NAME_LENGTH];
 	HANDLE process_handle;
 	unsigned long pid;
 	unsigned long deadline;
@@ -22,8 +22,7 @@ static unsigned long WINAPI await_hook(void* arg)
 	if (WaitForSingleObject(hook->process_handle, hook->deadline) == WAIT_TIMEOUT) ret = NSSM_HOOK_STATUS_TIMEOUT;
 
 	/* Tidy up hook process tree. */
-	if (hook->name) hook->k.name = hook->name;
-	else hook->k.name = _T("hook");
+	hook->k.name = hook->name;
 	hook->k.process_handle = hook->process_handle;
 	hook->k.pid = hook->pid;
 	hook->k.stop_method = ~0;
@@ -37,7 +36,6 @@ static unsigned long WINAPI await_hook(void* arg)
 	if (ret)
 	{
 		CloseHandle(hook->process_handle);
-		if (hook->name) HeapFree(GetProcessHeap(), 0, hook->name);
 		HeapFree(GetProcessHeap(), 0, hook);
 		return ret;
 	}
@@ -46,7 +44,6 @@ static unsigned long WINAPI await_hook(void* arg)
 	GetExitCodeProcess(hook->process_handle, &exitcode);
 	CloseHandle(hook->process_handle);
 
-	if (hook->name) HeapFree(GetProcessHeap(), 0, hook->name);
 	HeapFree(GetProcessHeap(), 0, hook);
 
 	if (exitcode == NSSM_HOOK_STATUS_ABORT) return NSSM_HOOK_STATUS_ABORT;
@@ -84,7 +81,7 @@ static void set_hook_runtime(TCHAR* v, FILETIME* start, FILETIME* now)
 static void add_thread_handle(hook_thread_t* hook_threads, HANDLE thread_handle, const TCHAR* name)
 {
 	if (!hook_threads) return;
-	/* Defensive: callers may pass a NULL name if HeapAlloc(hook->name) failed. */
+	/* Defensive: tolerate a NULL name. */
 	const TCHAR* safe_name = name ? name : _T("hook");
 
 	int num_threads = hook_threads->num_threads + 1;
@@ -403,8 +400,16 @@ int nssm_hook(hook_thread_t* hook_threads, nssm_service_t* service, TCHAR* hook_
 	if (CreateProcess(exe, cmd, 0, 0, inherit_handles, flags, 0, service->dir, &si, &pi))
 	{
 		close_output_handles(&si);
-		hook->name = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, HOOK_NAME_LENGTH * sizeof(TCHAR));
-		if (hook->name) _sntprintf_s(hook->name, HOOK_NAME_LENGTH, _TRUNCATE, _T("%s (%s/%s)"), service->name, hook_event, hook_action);
+
+		/*
+		  Format the name into the hook struct itself.  await_hook() owns the
+		  whole struct and may free it as soon as the child exits, so the main
+		  thread takes its own stack copy for use after CreateThread().
+		*/
+		_sntprintf_s(hook->name, _countof(hook->name), _TRUNCATE, _T("%s (%s/%s)"), service->name, hook_event, hook_action);
+		TCHAR hook_name[HOOK_NAME_LENGTH];
+		_tcsncpy_s(hook_name, _countof(hook_name), hook->name, _TRUNCATE);
+
 		hook->process_handle = pi.hProcess;
 		CloseHandle(pi.hThread);
 		hook->pid = pi.dwProcessId;
@@ -419,11 +424,11 @@ int nssm_hook(hook_thread_t* hook_threads, nssm_service_t* service, TCHAR* hook_
 			{
 				ret = 0;
 				await_hook_threads(hook_threads, service->status_handle, &service->status, 0);
-				add_thread_handle(hook_threads, thread_handle, hook->name);
+				add_thread_handle(hook_threads, thread_handle, hook_name);
 			}
 			else
 			{
-				await_single_handle(service->status_handle, &service->status, thread_handle, hook->name, _T(__FUNCTION__), deadline + NSSM_SERVICE_STATUS_DEADLINE);
+				await_single_handle(service->status_handle, &service->status, thread_handle, hook_name, _T(__FUNCTION__), deadline + NSSM_SERVICE_STATUS_DEADLINE);
 				unsigned long exitcode;
 				GetExitCodeThread(thread_handle, &exitcode);
 				ret = (int)exitcode;

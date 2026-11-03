@@ -36,11 +36,6 @@ void set_service_environment(nssm_service_t*)
 {
 }
 
-size_t environment_length(TCHAR*)
-{
-	return 0;
-}
-
 int get_createfile_parameters(HKEY, TCHAR*, TCHAR*, unsigned long*, unsigned long, unsigned long*, unsigned long, unsigned long*, unsigned long, bool*)
 {
 	return 1;
@@ -167,4 +162,86 @@ TEST_CASE("get_string: rejects strings exceeding capacity", "[registry]")
 	TCHAR out[64];
 	REQUIRE(get_string(guard.key(), (TCHAR*)_T("s"), out, 64, false, false, true) != 0);
 	REQUIRE(out[0] == _T('\0'));
+}
+
+/*
+  Regression: a zero-length REG_SZ and datalen == 0 used to reach
+  data[datalen - 1] with datalen wrapping to ULONG_MAX, writing before the
+  caller's buffer.  It must be rejected before any query.
+*/
+TEST_CASE("get_string: rejects zero capacity", "[registry]")
+{
+	RegKeyGuard guard;
+	REQUIRE(guard.create());
+
+	REQUIRE(RegSetValueEx(guard.key(), _T("empty"), 0, REG_SZ, (const BYTE*)_T(""), 0) == ERROR_SUCCESS);
+
+	TCHAR out[1] = { _T('X') };
+	REQUIRE(get_string(guard.key(), (TCHAR*)_T("empty"), out, 0, false, false, true) != 0);
+	REQUIRE(out[0] == _T('X'));
+}
+
+/*
+  Regression: the empty-operand fast path in append_to_double_null() and
+  remove_from_double_null() used to return a copy of the block without
+  setting *newlen, so callers keyed off the length treated a non-empty list
+  as empty (dropping dependencies, wiping AppEnvironment).
+*/
+TEST_CASE("double_null: empty operand copies the block and its length", "[registry]")
+{
+	TCHAR dn[] = { _T('A'), 0, _T('B'), 0, 0 };
+
+	TCHAR* appended = 0;
+	unsigned long appendedlen = 0;
+	REQUIRE(append_to_double_null(dn, 5, &appended, &appendedlen, (TCHAR*)_T(""), 0, false) == 0);
+	REQUIRE(appendedlen == 5);
+	REQUIRE(appended != 0);
+	REQUIRE(_tcscmp(appended, _T("A")) == 0);
+	HeapFree(GetProcessHeap(), 0, appended);
+
+	TCHAR* removed = 0;
+	unsigned long removedlen = 0;
+	REQUIRE(remove_from_double_null(dn, 5, &removed, &removedlen, (TCHAR*)_T(""), 0, false) == 0);
+	REQUIRE(removedlen == 5);
+	HeapFree(GetProcessHeap(), 0, removed);
+}
+
+TEST_CASE("bounded_double_null_length: span of a double-NUL block", "[registry]")
+{
+	TCHAR good[] = { _T('A'), 0, _T('B'), 0, 0 };
+	REQUIRE(bounded_double_null_length(good, 5) == 5);
+	REQUIRE(bounded_double_null_length(good, 4) == 0);
+	REQUIRE(bounded_double_null_length(good, 0) == 0);
+	REQUIRE(bounded_double_null_length(0, 5) == 0);
+
+	TCHAR empty[2] = { 0, 0 };
+	REQUIRE(bounded_double_null_length(empty, 2) == 2);
+}
+
+/*
+  Regression: a REG_MULTI_SZ value whose stored data lacks the double-NUL
+  terminator used to be measured with the unbounded environment_length(),
+  walking off the end of the HeapAlloc'd buffer.  get_environment() must
+  reject the value inside the allocation instead.
+*/
+TEST_CASE("get_environment: rejects a value without its double NUL", "[registry]")
+{
+	RegKeyGuard guard;
+	REQUIRE(guard.create());
+
+	TCHAR bad[] = { _T('A'), _T('='), _T('1'), 0, _T('B') };
+	REQUIRE(RegSetValueEx(guard.key(), _T("env"), 0, REG_MULTI_SZ, (const BYTE*)bad, sizeof(bad)) == ERROR_SUCCESS);
+
+	TCHAR* env = 0;
+	unsigned long envlen = 0;
+	REQUIRE(get_environment((TCHAR*)_T("svc"), guard.key(), (TCHAR*)_T("env"), &env, &envlen) != 0);
+	REQUIRE(env == 0);
+
+	TCHAR good[] = { _T('A'), _T('='), _T('1'), 0, 0 };
+	REQUIRE(RegSetValueEx(guard.key(), _T("env"), 0, REG_MULTI_SZ, (const BYTE*)good, sizeof(good)) == ERROR_SUCCESS);
+	REQUIRE(get_environment((TCHAR*)_T("svc"), guard.key(), (TCHAR*)_T("env"), &env, &envlen) == 0);
+	REQUIRE(envlen == 5);
+	REQUIRE(env != 0);
+	REQUIRE(_tcscmp(env, _T("A=1")) == 0);
+	HeapFree(GetProcessHeap(), 0, env);
 }

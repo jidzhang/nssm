@@ -89,3 +89,47 @@ TEST_CASE("quote: exact buffer size fits", "[quote]")
   REQUIRE(quote(_T("hi"), buf, 3) == 0);
   REQUIRE(_tcscmp(buf, _T("hi")) == 0);
 }
+
+TEST_CASE("quote: exact capacity for an escaped ampersand", "[quote]")
+{
+  /* ^"^&^" is 6 chars + null = 7 */
+  TCHAR buf[7];
+  REQUIRE(quote(_T("&"), buf, _countof(buf)) == 0);
+  REQUIRE(_tcscmp(buf, _T("^\"^&^\"")) == 0);
+}
+
+TEST_CASE("quote: rejects when the escaped form needs one more TCHAR", "[quote]")
+{
+  TCHAR buf[6];
+  REQUIRE(quote(_T("&"), buf, _countof(buf)) == 1);
+}
+
+TEST_CASE("quote: exact capacity with many embedded quotes", "[quote]")
+{
+  TCHAR input[11];
+  for (int i = 0; i < 10; i++) input[i] = _T('"');
+  input[10] = _T('\0');
+
+  /* Leading ^", 10 * (^\^"), trailing ^" = 44 chars + null. */
+  TCHAR buf[45];
+  REQUIRE(quote(input, buf, 45) == 0);
+  REQUIRE(_tcslen(buf) == 44);
+
+  /* One TCHAR short of the escaped form must be rejected. */
+  REQUIRE(quote(input, buf, 44) == 1);
+}
+
+TEST_CASE("quote: exact capacity with backslashes before a quote", "[quote]")
+{
+  /* input is backslash + quote; output is 12 chars + null. */
+  TCHAR input[] = { '\\', '"', '\0' };
+  TCHAR buf[13];
+  REQUIRE(quote(input, buf, _countof(buf)) == 0);
+  REQUIRE(_tcslen(buf) == 12);
+}
+
+TEST_CASE("quote: zero-size buffer is rejected", "[quote]")
+{
+  TCHAR buf[1] = { 0 };
+  REQUIRE(quote(_T("x"), buf, 0) == 1);
+}

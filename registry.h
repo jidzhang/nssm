@@ -63,6 +63,8 @@ int get_number(HKEY, TCHAR*, unsigned long*);
 int format_double_null(TCHAR*, unsigned long, TCHAR**, unsigned long*);
 int unformat_double_null(TCHAR*, unsigned long, TCHAR**, unsigned long*);
 int copy_double_null(TCHAR*, unsigned long, TCHAR**);
+unsigned long bounded_double_null_length(TCHAR*, unsigned long);
+unsigned long double_null_list_length(TCHAR*, unsigned long);
 int append_to_double_null(TCHAR*, unsigned long, TCHAR**, unsigned long*, TCHAR*, size_t, bool);
 int remove_from_double_null(TCHAR*, unsigned long, TCHAR**, unsigned long*, TCHAR*, size_t, bool);
 void override_milliseconds(TCHAR*, HKEY, TCHAR*, unsigned long*, unsigned long, unsigned long);

@@ -30,12 +30,14 @@ static inline bool is_numeric_type(const unsigned long type)
 
 static int value_from_string(const TCHAR* name, value_t* value, const TCHAR* string)
 {
-	size_t len = _tcslen(string);
-	if (!len++)
+	/* A NULL or empty string means "no value". */
+	if (!string || !string[0])
 	{
 		value->string = 0;
 		return 0;
 	}
+
+	size_t len = _tcslen(string) + 1;
 
 	ScopedHeapBuffer<TCHAR> buf(len);
 	if (!buf)
@@ -733,6 +735,7 @@ static int setting_dump_priority(const TCHAR* service_name, void* key_ptr, const
 /* Functions to manage native service settings. */
 static int native_set_dependon(const TCHAR* service_name, SC_HANDLE service_handle, TCHAR** dependencies, unsigned long* dependencieslen, value_t* value, int type)
 {
+	*dependencies = 0;
 	*dependencieslen = 0;
 	if (!value || !value->string || !value->string[0]) return 0;
 
@@ -836,13 +839,19 @@ static int native_set_dependon_type(const TCHAR* service_name, void* param, valu
 	/*
 	  Get the other type of dependencies because we must set both types together.
 	*/
-	TCHAR* other_buffer;
-	unsigned long other_buflen;
+	TCHAR* other_buffer = 0;
+	unsigned long other_buflen = 0;
 	if (get_service_dependencies(service_name, service_handle, &other_buffer, &other_buflen, other_type)) return -1;
 
 	if (!value || !value->string || !value->string[0])
 	{
-		if (!ChangeServiceConfig(service_handle, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, 0, 0, 0, other_buffer, 0, 0, 0))
+		/*
+		  Resetting this type of dependency.  Pass an empty string rather than
+		  NULL so ChangeServiceConfig() clears the target list instead of
+		  leaving it untouched.
+		*/
+		TCHAR* other = other_buffer ? other_buffer : (TCHAR*)_T("");
+		if (!ChangeServiceConfig(service_handle, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, 0, 0, 0, other, 0, 0, 0))
 		{
 			print_message(stderr, NSSM_MESSAGE_CHANGESERVICECONFIG_FAILED, error_string(GetLastError()));
 			if (other_buffer) HeapFree(GetProcessHeap(), 0, other_buffer);
@@ -854,13 +863,23 @@ static int native_set_dependon_type(const TCHAR* service_name, void* param, valu
 	}
 
 	/* Update the target dependency list. */
-	TCHAR* target_buffer;
-	unsigned long target_buflen;
-	if (native_set_dependon(service_name, service_handle, &target_buffer, &target_buflen, value, target_type)) return -1;
+	TCHAR* target_buffer = 0;
+	unsigned long target_buflen = 0;
+	if (native_set_dependon(service_name, service_handle, &target_buffer, &target_buflen, value, target_type))
+	{
+		if (other_buffer) HeapFree(GetProcessHeap(), 0, other_buffer);
+		return -1;
+	}
 
 	/*
 	  Merge both lists.  The original code always placed services before groups
 	  so we preserve that convention here.
+
+	  Producers disagree about how to represent an empty list (a leading NUL
+	  block of length 2, a full buffer with length 0, or one TCHAR of padding
+	  after the terminator), so canonicalise each side first: the length of a
+	  list is the offset of its double NUL plus one, or zero when it holds no
+	  entries.
 	*/
 	TCHAR* svc_buf;
 	unsigned long svc_len;
@@ -877,22 +896,28 @@ static int native_set_dependon_type(const TCHAR* service_name, void* param, valu
 		grp_buf = target_buffer;  grp_len = target_buflen;
 	}
 
+	svc_len = double_null_list_length(svc_buf, svc_len);
+	grp_len = double_null_list_length(grp_buf, grp_len);
+
 	TCHAR* dependencies;
 	ScopedHeapBuffer<TCHAR> merged;
-	if (other_buflen > 2)
+	if (svc_len && grp_len)
 	{
-		if (!merged.alloc(svc_len + grp_len))
+		if (!merged.alloc(svc_len + grp_len - 1))
 		{
 			if (target_buffer) HeapFree(GetProcessHeap(), 0, target_buffer);
 			if (other_buffer) HeapFree(GetProcessHeap(), 0, other_buffer);
 			return -1;
 		}
 
+		/* svc_buf ends with a NUL; overwrite it with the first group. */
 		memmove(merged.get(), svc_buf, svc_len * sizeof(TCHAR));
 		memmove(merged.get() + svc_len - 1, grp_buf, grp_len * sizeof(TCHAR));
 		dependencies = merged.get();
 	}
-	else dependencies = target_buffer;
+	else if (svc_len) dependencies = svc_buf;
+	else if (grp_len) dependencies = grp_buf;
+	else dependencies = 0;
 
 	int ret = 1;
 	if (set_service_dependencies(service_name, service_handle, dependencies)) ret = -1;

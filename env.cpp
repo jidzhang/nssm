@@ -18,23 +18,10 @@
 /* Find the length in characters of an environment block. */
 size_t environment_length(TCHAR* env)
 {
-	size_t len = 0;
-
-	TCHAR* s;
-	for (s = env; ; s++)
-	{
-		len++;
-		if (*s == _T('\0'))
-		{
-			if (*(s + 1) == _T('\0'))
-			{
-				len++;
-				break;
-			}
-		}
-	}
-
-	return len;
+	/* Delegate to the shared bounded scanner so only one implementation of
+	   the double-NUL walk exists; the huge bound preserves the old contract
+	   of scanning until the terminator for blocks guaranteed to terminate. */
+	return bounded_double_null_length(env, (unsigned long) -1);
 }
 
 /* Copy an environment block. */

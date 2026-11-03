@@ -69,18 +69,86 @@ static bool needs_quote(const TCHAR c)
 	return needs_escape(c);
 }
 
+/*
+  Emit the escaped, quoted form of unquoted[0..len) into dest and return the
+  number of TCHARs written, excluding the terminating NUL.  A NULL dest
+  measures instead of writing, so sizing and writing share this one routine
+  and cannot drift apart.
+*/
+static size_t emit_quoted(const TCHAR* unquoted, size_t len, bool escape, TCHAR* dest)
+{
+	size_t count = 0;
+	TCHAR* s = dest;
+
+#define NSSM_EMIT(c) do { if (s) *s++ = (c); count++; } while (0)
+
+	if (escape) NSSM_EMIT(_T('^'));
+	NSSM_EMIT(_T('"'));
+
+	for (size_t i = 0; ; i++)
+	{
+		size_t n = 0;
+
+		while (i != len && unquoted[i] == _T('\\'))
+		{
+			i++;
+			n++;
+		}
+
+		if (i == len)
+		{
+			for (size_t j = 0; j < n * 2; j++)
+			{
+				if (escape) NSSM_EMIT(_T('^'));
+				NSSM_EMIT(_T('\\'));
+			}
+			break;
+		}
+		else if (unquoted[i] == _T('"'))
+		{
+			for (size_t j = 0; j < n * 2 + 1; j++)
+			{
+				if (escape) NSSM_EMIT(_T('^'));
+				NSSM_EMIT(_T('\\'));
+			}
+			if (escape && needs_escape(unquoted[i])) NSSM_EMIT(_T('^'));
+			NSSM_EMIT(unquoted[i]);
+		}
+		else
+		{
+			for (size_t j = 0; j < n; j++)
+			{
+				if (escape) NSSM_EMIT(_T('^'));
+				NSSM_EMIT(_T('\\'));
+			}
+			if (escape && needs_escape(unquoted[i])) NSSM_EMIT(_T('^'));
+			NSSM_EMIT(unquoted[i]);
+		}
+	}
+
+	if (escape) NSSM_EMIT(_T('^'));
+	NSSM_EMIT(_T('"'));
+
+#undef NSSM_EMIT
+
+	if (s) *s = _T('\0');
+
+	return count;
+}
+
 /* https://blogs.msdn.microsoft.com/twistylittlepassagesallalike/2011/04/23/everyone-quotes-command-line-arguments-the-wrong-way/ */
 /* http://www.robvanderwoude.com/escapechars.php */
 int quote(const TCHAR* unquoted, TCHAR* buffer, size_t buflen)
 {
-	size_t i, j, n;
+	if (!unquoted || !buffer || !buflen) return 1;
+
 	size_t len = _tcslen(unquoted);
 	if (len > buflen - 1) return 1;
 
 	bool escape = false;
 	bool quotes = false;
 
-	for (i = 0; i < len; i++)
+	for (size_t i = 0; i < len; i++)
 	{
 		if (needs_escape(unquoted[i]))
 		{
@@ -95,77 +163,11 @@ int quote(const TCHAR* unquoted, TCHAR* buffer, size_t buflen)
 		return 0;
 	}
 
-	/* "" */
-	size_t quoted_len = 2;
-	if (escape) quoted_len += 2;
-	for (i = 0; ; i++)
-	{
-		n = 0;
-
-		while (i != len && unquoted[i] == _T('\\'))
-		{
-			i++;
-			n++;
-		}
-
-		if (i == len)
-		{
-			quoted_len += n * 2;
-			break;
-		}
-		else if (unquoted[i] == _T('"')) quoted_len += n * 2 + 2;
-		else quoted_len += n + 1;
-		if (needs_escape(unquoted[i])) quoted_len += n;
-	}
+	/* Measure, reject, then write: both passes go through emit_quoted(). */
+	size_t quoted_len = emit_quoted(unquoted, len, escape, 0);
 	if (quoted_len > buflen - 1) return 1;
 
-	TCHAR* s = buffer;
-	if (escape) *s++ = _T('^');
-	*s++ = _T('"');
-
-	for (i = 0; ; i++)
-	{
-		n = 0;
-
-		while (i != len && unquoted[i] == _T('\\'))
-		{
-			i++;
-			n++;
-		}
-
-		if (i == len)
-		{
-			for (j = 0; j < n * 2; j++)
-			{
-				if (escape) *s++ = _T('^');
-				*s++ = _T('\\');
-			}
-			break;
-		}
-		else if (unquoted[i] == _T('"'))
-		{
-			for (j = 0; j < n * 2 + 1; j++)
-			{
-				if (escape) *s++ = _T('^');
-				*s++ = _T('\\');
-			}
-			if (escape && needs_escape(unquoted[i])) *s++ = _T('^');
-			*s++ = unquoted[i];
-		}
-		else
-		{
-			for (j = 0; j < n; j++)
-			{
-				if (escape) *s++ = _T('^');
-				*s++ = _T('\\');
-			}
-			if (escape && needs_escape(unquoted[i])) *s++ = _T('^');
-			*s++ = unquoted[i];
-		}
-	}
-	if (escape) *s++ = _T('^');
-	*s++ = _T('"');
-	*s++ = _T('\0');
+	emit_quoted(unquoted, len, escape, buffer);
 
 	return 0;
 }

@@ -419,9 +419,17 @@ int remove_from_dependencies(TCHAR* dependencies, unsigned long dependencieslen,
 	return ret;
 }
 
+/* Report a malformed/unreadable ServiceGroupOrder\List value. */
+static int groups_list_error(unsigned long error)
+{
+	_ftprintf(stderr, _T("%s\\%s: %s"), NSSM_REGISTRY_GROUPS, NSSM_REG_GROUPS, error_string(error));
+	return 4;
+}
+
 int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle, TCHAR* buffer)
 {
-	TCHAR* dependencies = _T("");
+	ScopedHeapBuffer<TCHAR> dependencies_buffer;
+	TCHAR* dependencies = (TCHAR*)_T("");
 	unsigned long num_dependencies = 0;
 
 	if (buffer && buffer[0])
@@ -438,16 +446,17 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 		  canonical names, ie n * SERVICE_NAME_LENGTH.
 		*/
 		TCHAR* s;
-		TCHAR* groups = 0;
+		bool has_groups = false;
 		for (s = buffer; *s; s++)
 		{
 			num_dependencies++;
-			if (*s == SC_GROUP_IDENTIFIER) groups = s;
+			if (*s == SC_GROUP_IDENTIFIER) has_groups = true;
 			while (*s) s++;
 		}
 
 		/* At least one dependency is a group so we need to verify them. */
-		if (groups)
+		ScopedHeapBuffer<TCHAR> group_list;
+		if (has_groups)
 		{
 			RegistryKeyGuard key;
 			HKEY raw_key;
@@ -458,35 +467,45 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 			}
 			key.reset(raw_key);
 
-			unsigned long type;
-			unsigned long groupslen;
+			unsigned long type = 0;
+			unsigned long groupslen = 0;
 			unsigned long ret = RegQueryValueEx(key, NSSM_REG_GROUPS, 0, &type, NULL, &groupslen);
 			if (ret == ERROR_SUCCESS)
 			{
-				groups = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, groupslen);
-				if (!groups)
+				/*
+				  Round the byte size up to a whole number of TCHARs: the
+				  second query below is still told the buffer holds groupslen
+				  bytes, and a malformed odd-byte value must not be able to
+				  write past the allocation.
+				*/
+				size_t group_capacity = (groupslen + sizeof(TCHAR) - 1) / sizeof(TCHAR);
+				if (type != REG_MULTI_SZ || group_capacity < 2) return groups_list_error(ERROR_BAD_FORMAT);
+
+				if (!group_list.alloc(group_capacity))
 				{
 					print_message(stderr, NSSM_MESSAGE_OUT_OF_MEMORY, _T("groups"), _T("set_service_dependencies()"));
 					return 3;
 				}
 
-				ret = RegQueryValueEx(key, NSSM_REG_GROUPS, 0, &type, (unsigned char*)groups, &groupslen);
-				if (ret != ERROR_SUCCESS)
-				{
-					_ftprintf(stderr, _T("%s\\%s: %s"), NSSM_REGISTRY_GROUPS, NSSM_REG_GROUPS, error_string(GetLastError()));
-					HeapFree(GetProcessHeap(), 0, groups);
-					return 4;
-				}
+				ret = RegQueryValueEx(key, NSSM_REG_GROUPS, 0, &type, (unsigned char*)group_list.get(), &groupslen);
+				if (ret != ERROR_SUCCESS || type != REG_MULTI_SZ) return groups_list_error(ret == ERROR_SUCCESS ? ERROR_BAD_FORMAT : ret);
+
+				/*
+				  Validate the double-NUL terminator before scanning the list so
+				  a malformed value cannot make the search run off the buffer.
+				*/
+				if (!bounded_double_null_length(group_list.get(), groupslen / sizeof(TCHAR))) return groups_list_error(ERROR_BAD_FORMAT);
 			}
-			else if (ret != ERROR_FILE_NOT_FOUND)
-			{
-				_ftprintf(stderr, _T("%s\\%s: %s"), NSSM_REGISTRY_GROUPS, NSSM_REG_GROUPS, error_string(GetLastError()));
-				return 4;
-			}
+			else if (ret != ERROR_FILE_NOT_FOUND) return groups_list_error(ret);
 		}
 
 		unsigned long dependencieslen = (num_dependencies * SERVICE_NAME_LENGTH) + 2;
-		dependencies = (TCHAR*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, dependencieslen * sizeof(TCHAR));
+		if (!dependencies_buffer.alloc(dependencieslen))
+		{
+			print_message(stderr, NSSM_MESSAGE_OUT_OF_MEMORY, _T("dependencies"), _T("set_service_dependencies()"));
+			return 3;
+		}
+		dependencies = dependencies_buffer.get();
 		size_t i = 0;
 
 		TCHAR dependency[SERVICE_NAME_LENGTH];
@@ -500,7 +519,7 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 				bool ok = false;
 				if (*group)
 				{
-					for (TCHAR* g = groups; *g; g++)
+					for (TCHAR* g = group_list.get(); g && *g; g++)
 					{
 						if (str_equiv(g, group))
 						{
@@ -517,8 +536,6 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 				if (ok) _sntprintf_s(dependency, _countof(dependency), _TRUNCATE, _T("%s"), s);
 				else
 				{
-					HeapFree(GetProcessHeap(), 0, dependencies);
-					if (groups) HeapFree(GetProcessHeap(), 0, groups);
 					_ftprintf(stderr, _T("%s: %s"), s, error_string(ERROR_SERVICE_DEPENDENCY_DELETED));
 					return 5;
 				}
@@ -528,8 +545,6 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 				ScHandleGuard dependency_handle(open_service(services, s, SERVICE_QUERY_STATUS, dependency, _countof(dependency)));
 				if (!dependency_handle)
 				{
-					HeapFree(GetProcessHeap(), 0, dependencies);
-					if (groups) HeapFree(GetProcessHeap(), 0, groups);
 					_ftprintf(stderr, _T("%s: %s"), s, error_string(ERROR_SERVICE_DEPENDENCY_DELETED));
 					return 5;
 				}
@@ -541,18 +556,14 @@ int set_service_dependencies(const TCHAR* service_name, SC_HANDLE service_handle
 
 			while (*s) s++;
 		}
-
-		if (groups) HeapFree(GetProcessHeap(), 0, groups);
 	}
 
 	if (!ChangeServiceConfig(service_handle, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, 0, 0, 0, dependencies, 0, 0, 0))
 	{
-		if (num_dependencies) HeapFree(GetProcessHeap(), 0, dependencies);
 		print_message(stderr, NSSM_MESSAGE_CHANGESERVICECONFIG_FAILED, error_string(GetLastError()));
 		return -1;
 	}
 
-	if (num_dependencies) HeapFree(GetProcessHeap(), 0, dependencies);
 	return 0;
 }
 
@@ -1300,7 +1311,7 @@ int install_service(nssm_service_t* service)
 	if (!services)
 	{
 		print_message(stderr, NSSM_MESSAGE_OPEN_SERVICE_MANAGER_FAILED);
-		cleanup_nssm_service(service);
+		/* Callers own service and will release it. */
 		return 2;
 	}
 

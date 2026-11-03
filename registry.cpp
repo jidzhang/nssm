@@ -307,8 +307,23 @@ int get_environment(TCHAR* service_name, HKEY key, TCHAR* value, TCHAR** env, un
 		return 5;
 	}
 
-	/* Value retrieved by RegQueryValueEx() is SIZE not COUNT. */
-	*envlen = (unsigned long)environment_length(*env);
+	/*
+	  Value retrieved by RegQueryValueEx() is SIZE not COUNT, and the stored
+	  data is not guaranteed to be terminated.  Measure the block within the
+	  allocation: a malformed value without its double NUL must not send
+	  environment_length() walking off the end of the heap buffer.
+	*/
+	unsigned long count = envsize / sizeof(TCHAR);
+	unsigned long len = bounded_double_null_length(*env, count);
+	if (!len)
+	{
+		log_event(EVENTLOG_ERROR_TYPE, NSSM_EVENT_QUERYVALUE_FAILED, value, error_string(ERROR_BAD_FORMAT), 0);
+		HeapFree(GetProcessHeap(), 0, *env);
+		*env = 0;
+		return 6;
+	}
+
+	*envlen = len;
 
 	return 0;
 }
@@ -333,6 +348,17 @@ static int get_environment(TCHAR* service_name, HKEY key, TCHAR* name, tbuffer& 
 
 int get_string(HKEY key, TCHAR* value, TCHAR* data, unsigned long datalen, bool expand, bool sanitise, bool must_exist)
 {
+	/*
+	  datalen is a TCHAR count.  A zero capacity cannot hold even an empty
+	  string plus its terminator, and the termination guard below would index
+	  data[datalen - 1] with a wrapped unsigned value.
+	*/
+	if (!data || !datalen)
+	{
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return 2;
+	}
+
 	TCHAR* buffer = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, datalen * sizeof(TCHAR));
 	if (!buffer)
 	{
@@ -595,6 +621,47 @@ int copy_double_null(TCHAR* dn, unsigned long dnlen, TCHAR** newdn)
 }
 
 /*
+  Find the length in TCHARs of a double-NUL-terminated block, bounded by the
+  number of TCHARs the buffer can hold.  Returns the span including the double
+  NUL, or 0 when the buffer holds no double NUL within count.  Scanning a
+  block read from the registry with the unbounded environment_length() would
+  run off the allocation when a malformed value lacks its terminator.
+*/
+unsigned long bounded_double_null_length(TCHAR* dn, unsigned long count)
+{
+	if (!dn || count < 2) return 0;
+
+	unsigned long i;
+	for (i = 0; i + 1 < count; i++)
+	{
+		if (!dn[i] && !dn[i + 1]) return i + 2;
+	}
+
+	return 0;
+}
+
+/*
+  Canonical length of a double-NUL-terminated list: the bounded span when
+  the list holds at least one entry, zero when it is empty or malformed.
+  bounded_double_null_length() alone reports a "\0\0" block as a terminated
+  empty list of span 2; callers merging or comparing lists by length need
+  the empty case normalised to zero.
+*/
+unsigned long double_null_list_length(TCHAR* dn, unsigned long count)
+{
+	if (dn && dn[0]) return bounded_double_null_length(dn, count);
+	return 0;
+}
+
+/* Copy a block and report its length.  Used for the empty-operand paths. */
+static int copy_double_null_with_length(TCHAR* dn, unsigned long dnlen, TCHAR** newdn, unsigned long* newlen)
+{
+	int ret = copy_double_null(dn, dnlen, newdn);
+	if (!ret && *newdn) *newlen = dnlen;
+	return ret;
+}
+
+/*
   Create a new block with all the strings of the first block plus a new string.
   The new string may be specified as <key> <delimiter> <value> and the keylen
   gives the offset into the string to compare against existing entries.
@@ -604,7 +671,12 @@ int copy_double_null(TCHAR* dn, unsigned long dnlen, TCHAR** newdn)
 */
 int append_to_double_null(TCHAR* dn, unsigned long dnlen, TCHAR** newdn, unsigned long* newlen, TCHAR* append, size_t keylen, bool case_sensitive)
 {
-	if (!append || !append[0]) return copy_double_null(dn, dnlen, newdn);
+	/*
+	  Empty operand: return a copy of the block along with its length.
+	  Callers key off the length and would otherwise treat a non-empty
+	  block as empty.
+	*/
+	if (!append || !append[0]) return copy_double_null_with_length(dn, dnlen, newdn, newlen);
 	size_t appendlen = _tcslen(append);
 	int (*fn)(const TCHAR*, const TCHAR*, size_t) = (case_sensitive) ? _tcsncmp : _tcsnicmp;
 
@@ -681,7 +753,8 @@ int append_to_double_null(TCHAR* dn, unsigned long dnlen, TCHAR** newdn, unsigne
 */
 int remove_from_double_null(TCHAR* dn, unsigned long dnlen, TCHAR** newdn, unsigned long* newlen, TCHAR* remove, size_t keylen, bool case_sensitive)
 {
-	if (!remove || !remove[0]) return copy_double_null(dn, dnlen, newdn);
+	/* Empty operand: see copy_double_null_with_length() for the newlen contract. */
+	if (!remove || !remove[0]) return copy_double_null_with_length(dn, dnlen, newdn, newlen);
 	size_t removelen = _tcslen(remove);
 	int (*fn)(const TCHAR*, const TCHAR*, size_t) = (case_sensitive) ? _tcsncmp : _tcsnicmp;
 
