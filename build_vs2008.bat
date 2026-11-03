@@ -38,4 +38,10 @@ if errorlevel 1 (
     echo [FAILED] build Release^|%~1
     exit /b 1
 )
+rem devenv.com can exit 0 while a project produced no binary.
+set "ARTIFACT=out\Release\%~1\nssm.exe"
+if not exist "%ARTIFACT%" (
+    echo [ERROR] Missing %ARTIFACT%
+    exit /b 1
+)
 exit /b 0

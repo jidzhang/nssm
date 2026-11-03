@@ -5,10 +5,12 @@ rem Usage: build.bat [Release|Debug] [x64|Win32]
 setlocal
 cd /d "%~dp0"
 
-set CONFIG=%~1
-if "%CONFIG%"=="" set CONFIG=Release
-set PLATFORM=%~2
-if "%PLATFORM%"=="" set PLATFORM=x64
+rem CONFIG and PLATFORM are prefixed to avoid being clobbered: vcvarsall.bat
+rem (called below) exports its own Platform variable into this process.
+set NSSM_CONFIG=%~1
+if "%NSSM_CONFIG%"=="" set NSSM_CONFIG=Release
+set NSSM_PLATFORM=%~2
+if "%NSSM_PLATFORM%"=="" set NSSM_PLATFORM=x64
 
 set VCVARS=
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -23,10 +25,10 @@ if not defined VCVARS (
 )
 call "%VCVARS%" x64 >nul 2>&1
 
-msbuild nssm.vcxproj /p:Configuration=%CONFIG% /p:Platform=%PLATFORM% /v:minimal /m /nologo
+msbuild nssm.vcxproj /p:Configuration=%NSSM_CONFIG% /p:Platform=%NSSM_PLATFORM% /v:minimal /m /nologo
 if errorlevel 1 (
-    echo [FAILED] %CONFIG% %PLATFORM% build
+    echo [FAILED] %NSSM_CONFIG% %NSSM_PLATFORM% build
     exit /b 1
 )
-echo [OK] %CONFIG% %PLATFORM%
+echo [OK] %NSSM_CONFIG% %NSSM_PLATFORM%
 exit /b 0

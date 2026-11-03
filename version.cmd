@@ -39,7 +39,9 @@ set year=%year:~0,-1%
 if "%BUILD_ID%" == "" set year=
 
 @rem Build date in English format regardless of locale.
-for /f "tokens=1-3 delims=/ " %%a in ('wmic os get localdatetime ^| find "."') do set datetime=%%a
+@rem Use the absolute path: a Git/MSYS "find" earlier in PATH would otherwise
+@rem search the current directory instead of filtering wmic's output.
+for /f "tokens=1-3 delims=/ " %%a in ('wmic os get localdatetime ^| "%SystemRoot%\System32\findstr.exe" /r "[0-9]"') do set datetime=%%a
 set year=%datetime:~0,4%
 set month=%datetime:~4,2%
 set day=%datetime:~6,2%
