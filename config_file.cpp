@@ -105,6 +105,14 @@ static settings_t* find_setting(const TCHAR* name)
 	return 0;
 }
 
+static bool objectname_needs_password(const TCHAR* service_name, const tstring& account)
+{
+	if (account.empty()) return false;
+	if (well_known_username(account.c_str())) return false;
+	if (is_virtual_account(service_name, account.c_str())) return false;
+	return true;
+}
+
 static const TCHAR* canonical_from_table(const TCHAR* const* table, const TCHAR* value)
 {
 	for (int i = 0; table[i]; i++)
@@ -909,8 +917,6 @@ static int execute_scalar(const tstring& service_name, SC_HANDLE handle, HKEY ke
 
 	if (str_equiv(setting->name, NSSM_NATIVE_OBJECTNAME) && change.has_new)
 	{
-		const TCHAR* well_known = well_known_username(change.new_value.c_str());
-		bool virtual_account = is_virtual_account(service_name.c_str(), change.new_value.c_str()) != 0;
 		TCHAR* mutable_password = 0;
 		tbuffer buffer;
 
@@ -918,7 +924,7 @@ static int execute_scalar(const tstring& service_name, SC_HANDLE handle, HKEY ke
 		value_t value;
 		ZeroMemory(&value, sizeof(value));
 
-		if (!well_known && !virtual_account)
+		if (objectname_needs_password(service_name.c_str(), change.new_value))
 		{
 			if (!password.size())
 			{
@@ -1077,14 +1083,6 @@ static bool service_exists(SC_HANDLE manager, const TCHAR* name)
 {
 	ScHandleGuard service(OpenService(manager, name, SERVICE_QUERY_CONFIG));
 	return service ? true : false;
-}
-
-static bool objectname_needs_password(const TCHAR* service_name, const tstring& account)
-{
-	if (account.empty()) return false;
-	if (well_known_username(account.c_str())) return false;
-	if (is_virtual_account(service_name, account.c_str())) return false;
-	return true;
 }
 
 static int open_config_key(const TCHAR* service_name, REGSAM access, HKEY* key, bool must_exist)
