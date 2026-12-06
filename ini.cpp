@@ -199,25 +199,28 @@ static int decode_multibyte(const unsigned char* data, size_t size, unsigned int
 	return ret;
 }
 
-static int decode_text(const unsigned char* data, size_t size, TCHAR** out, TCHAR* error, size_t errorlen)
+static int empty_text(TCHAR** out, TCHAR* error, size_t errorlen)
 {
-	if (!size)
+	*out = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, sizeof(TCHAR));
+	if (!*out)
 	{
-		*out = (TCHAR*)HeapAlloc(GetProcessHeap(), 0, sizeof(TCHAR));
-		if (!*out)
-		{
-			set_error(error, errorlen, _T("out of memory"));
-			return 1;
-		}
-		(*out)[0] = _T('\0');
-		return 0;
+		set_error(error, errorlen, _T("out of memory"));
+		return 1;
 	}
+	(*out)[0] = _T('\0');
+	return 0;
+}
+
+int ini_decode(const unsigned char* data, size_t size, TCHAR** out, TCHAR* error, size_t errorlen)
+{
 	*out = 0;
+	if (!size) return empty_text(out, error, errorlen);
 
 	if (size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
 	{
 		data += 3;
 		size -= 3;
+		if (!size) return empty_text(out, error, errorlen);
 		if (!decode_multibyte(data, size, CP_UTF8, true, out)) return 0;
 		set_error(error, errorlen, _T("invalid UTF-8 byte sequence"));
 		return 1;
@@ -394,7 +397,7 @@ int ini_load(const TCHAR* path, ini_file_t* file, TCHAR* error, size_t errorlen)
 	}
 
 	TCHAR* text = 0;
-	if (decode_text(data, size, &text, error, errorlen))
+	if (ini_decode(data, size, &text, error, errorlen))
 	{
 		HeapFree(GetProcessHeap(), 0, data);
 		ini_file_free(file);

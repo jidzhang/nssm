@@ -40,11 +40,17 @@ reads, but reading `Parameters` may still require an elevated prompt.
 
 For a service account that requires a password (`ObjectName=`), pass
 `--password-file <file>` or set the `NSSM_PASSWORD` environment variable.
-The file must contain the password in UTF-8, with an optional trailing
-newline. The password is never written to the INI file or to NSSM's
-`Parameters` key; it is handed to the SCM, which stores it as a service
-credential. If the desired account is already the current account, the
-password is not needed and the account is left untouched.
+The file may be UTF-8 (with or without BOM), UTF-16LE/BE with BOM, or the
+ANSI code page, with an optional trailing newline. The password is never
+written to the INI file or to NSSM's `Parameters` key; it is handed to the
+SCM, which stores it as a service credential. If the desired account is
+already the current account, the password is not needed and the account is
+left untouched.
+
+`apply` and `install --config` run with administrator rights. Treat the INI
+file and any password file as privileged input: keep them in an
+administrator-writable location and do not let unprivileged users modify
+them.
 
 ## Format
 

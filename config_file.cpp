@@ -2,8 +2,6 @@
 #include "config_file.h"
 #include "ini.h"
 
-#include <algorithm>
-
 extern settings_t settings[];
 extern const TCHAR* exit_action_strings[];
 extern const TCHAR* startup_strings[];
@@ -187,6 +185,16 @@ static bool same_set_nocase(const tstrings& a, const tstrings& b)
 
 static bool value_equal(const settings_t* setting, const tstring& a, const tstring& b)
 {
+	/* LocalSystem/LocalService/NetworkService have canonical and short
+	   spellings.  Compare the canonical form so "LocalService" does not
+	   look like drift against "NT AUTHORITY\LocalService" forever. */
+	if (str_equiv(setting->name, NSSM_NATIVE_OBJECTNAME))
+	{
+		const TCHAR* well_known_a = well_known_username(a.c_str());
+		const TCHAR* well_known_b = well_known_username(b.c_str());
+		if (well_known_a && well_known_b) return str_equiv(well_known_a, well_known_b) != 0;
+	}
+
 	if (is_case_insensitive_setting(setting->name)) return !_tcsicmp(a.c_str(), b.c_str());
 	return !_tcscmp(a.c_str(), b.c_str());
 }
@@ -802,7 +810,7 @@ static int compute_changes(const tstring& service_name, SC_HANDLE handle, HKEY k
 			const desired_t* wanted = find_desired(desired, setting->name, current_names[i].c_str());
 			if (wanted)
 			{
-				if (_tcsicmp(wanted->value.c_str(), current_commands[i].c_str()))
+				if (_tcscmp(wanted->value.c_str(), current_commands[i].c_str()))
 				{
 					add_scalar_change(changes, setting, current_names[i], current_commands[i], true, wanted->value, true);
 				}
@@ -1087,11 +1095,6 @@ static int open_config_key(const TCHAR* service_name, REGSAM access, HKEY* key, 
 	return 0;
 }
 
-static void close_key(HKEY key)
-{
-	if (key) RegCloseKey(key);
-}
-
 static int canonical_service_name(SC_HANDLE manager, const TCHAR* name, tstring& canonical)
 {
 	canonical = name;
@@ -1355,38 +1358,32 @@ static int read_password_file(const TCHAR* path, tstring& password)
 	CloseHandle(handle);
 	buffer[got] = '\0';
 
-	/* Strip a UTF-8 BOM if present. */
-	size_t offset = 0;
-	if (got >= 3 && (unsigned char)buffer[0] == 0xEF && (unsigned char)buffer[1] == 0xBB && (unsigned char)buffer[2] == 0xBF) offset = 3;
-
-	size_t len = got - offset;
-	while (len && (buffer[offset + len - 1] == '\r' || buffer[offset + len - 1] == '\n')) len--;
-
-	int needed = MultiByteToWideChar(CP_UTF8, 0, buffer + offset, (int)len, NULL, 0);
-	if (!needed && len)
+	/*
+	  Use the same decoder as the INI parser: UTF-8 with or without BOM,
+	  UTF-16LE/BE with BOM, or the ANSI code page.  Notepad on older Windows
+	  saves "Unicode" as UTF-16LE, which a UTF-8-only reader would mangle.
+	*/
+	TCHAR* text = 0;
+	TCHAR decode_error[512];
+	if (ini_decode((const unsigned char*)buffer, got, &text, decode_error, _countof(decode_error)))
 	{
-		_ftprintf(stderr, _T("nssm: password file is not valid UTF-8\n"));
+		_ftprintf(stderr, _T("nssm: cannot decode password file: %s\n"), decode_error);
 		SecureZeroMemory(buffer, sizeof(buffer));
 		return 3;
 	}
 
-	tbuffer wide(needed + 1);
-	if (needed) MultiByteToWideChar(CP_UTF8, 0, buffer + offset, (int)len, &wide[0], needed);
-	wide[needed] = _T('\0');
-	password.assign(&wide[0], (size_t)needed);
-	SecureZeroMemory(&wide[0], wide.size() * sizeof(TCHAR));
+	size_t len = _tcslen(text);
+	while (len && (text[len - 1] == _T('\r') || text[len - 1] == _T('\n'))) text[--len] = _T('\0');
+	password.assign(text, len);
+	SecureZeroMemory(text, (len + 1) * sizeof(TCHAR));
+	HeapFree(GetProcessHeap(), 0, text);
 	SecureZeroMemory(buffer, sizeof(buffer));
 	return 0;
 }
 
-static int load_password(const TCHAR* path, const TCHAR* supplied, tstring& password)
+static int load_password(const TCHAR* path, tstring& password)
 {
 	if (path && path[0]) return read_password_file(path, password);
-	if (supplied && supplied[0])
-	{
-		password = supplied;
-		return 0;
-	}
 
 	TCHAR buffer[1024];
 	DWORD len = GetEnvironmentVariable(_T("NSSM_PASSWORD"), buffer, _countof(buffer));
@@ -1530,7 +1527,7 @@ int config_apply(const TCHAR* service_name, const TCHAR* path, const TCHAR* pass
 
 	int ret = prepare(service_name, path, canonical, file, desired);
 	if (ret) return ret;
-	if (load_password(password_file, 0, password))
+	if (load_password(password_file, password))
 	{
 		ini_file_free(&file);
 		return 6;
@@ -1544,7 +1541,7 @@ int config_apply(const TCHAR* service_name, const TCHAR* path, const TCHAR* pass
 		return 7;
 	}
 
-	ScHandleGuard service(OpenService(manager, canonical.c_str(), SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG));
+	ScHandleGuard service(OpenService(manager, canonical.c_str(), SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS));
 	if (!service)
 	{
 		unsigned long error = GetLastError();
@@ -1582,7 +1579,7 @@ int config_apply(const TCHAR* service_name, const TCHAR* path, const TCHAR* pass
 			ini_file_free(&file);
 			return 10;
 		}
-		service.reset(OpenService(manager, canonical.c_str(), SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG));
+		service.reset(OpenService(manager, canonical.c_str(), SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS));
 		if (!service)
 		{
 			_ftprintf(stderr, _T("nssm: cannot open service '%s': %s\n"), canonical.c_str(), error_string(GetLastError()));

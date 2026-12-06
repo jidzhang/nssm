@@ -94,6 +94,33 @@ Describe "Declarative configuration (INI)" {
         $d.Stdout | Should Match "No changes"
     }
 
+    It "treats well-known account aliases as equivalent" {
+        $aliasPath = Join-Path $script:TempDir "account.ini"
+        $aliasConfig = @(
+            "Name=$($script:ServiceName)"
+            "Application=$($script:AppPath)"
+            "AppParameters=$($script:AppArgs)"
+            "AppDirectory=$($script:TempDir)"
+            "ObjectName=NT AUTHORITY\LocalService"
+            "AppExit.Default=Exit"
+        )
+        Set-Content -LiteralPath $aliasPath -Value $aliasConfig -Encoding UTF8
+
+        $r = Invoke-NssmCommand -NssmPath $script:nssmPath -Arguments "apply", $script:ServiceName, "--config", $aliasPath
+        $r.ExitCode | Should Be 0
+
+        $d = Invoke-NssmCommand -NssmPath $script:nssmPath -Arguments "dump", $script:ServiceName, "--ini"
+        $d.ExitCode | Should Be 0
+        $d.Stdout | Should Match "ObjectName=NT AUTHORITY\\LocalService"
+
+        # The short spelling is the same account; it must not look like drift.
+        $short = $d.Stdout -replace 'ObjectName=.*', 'ObjectName=LocalService'
+        Set-Content -LiteralPath $aliasPath -Value $short -Encoding UTF8
+
+        $r = Invoke-NssmCommand -NssmPath $script:nssmPath -Arguments "diff", $script:ServiceName, "--config", $aliasPath
+        $r.ExitCode | Should Be 0
+    }
+
     It "applies drift and removes values missing from the file" {
         $script:Config = @(
             "Name=$($script:ServiceName)"

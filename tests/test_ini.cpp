@@ -179,6 +179,21 @@ TEST_CASE("INI rejects malformed input", "[ini]")
 	}
 }
 
+TEST_CASE("INI accepts a UTF-8 BOM-only file as empty", "[ini]")
+{
+	tstring path = ini_temp_path(_T("bomonly"));
+	const unsigned char bom[3] = { 0xEF, 0xBB, 0xBF };
+	ini_write_bytes(path.c_str(), bom, sizeof(bom));
+
+	ini_file_t file;
+	TCHAR error[512];
+	REQUIRE(ini_load(path.c_str(), &file, error, _countof(error)) == 0);
+	REQUIRE(file.count == 0);
+
+	ini_file_free(&file);
+	DeleteFile(path.c_str());
+}
+
 TEST_CASE("INI keeps empty values and trims whitespace", "[ini]")
 {
 	tstring path = ini_temp_path(_T("trim"));

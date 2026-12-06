@@ -51,4 +51,11 @@ void ini_file_free(ini_file_t* file);
 */
 int ini_load(const TCHAR* path, ini_file_t* file, TCHAR* error, size_t errorlen);
 
+/*
+  Decodes a text buffer (UTF-8 with or without BOM, UTF-16LE/BE with BOM, or
+  the ANSI code page) into a newly allocated NUL-terminated TCHAR string.
+  Returns 0 on success.  The caller must HeapFree() the result.
+*/
+int ini_decode(const unsigned char* data, size_t size, TCHAR** text, TCHAR* error, size_t errorlen);
+
 #endif
