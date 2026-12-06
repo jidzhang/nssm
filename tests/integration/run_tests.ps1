@@ -152,6 +152,7 @@ if ($testPlatforms.Count -eq 0) {
 $testFiles = @(
     (Join-Path $script:TestDir "Lifecycle.Tests.ps1"),
     (Join-Path $script:TestDir "Parameters.Tests.ps1"),
+    (Join-Path $script:TestDir "ConfigFile.Tests.ps1"),
     (Join-Path $script:TestDir "CrashRecovery.Tests.ps1"),
     (Join-Path $script:TestDir "ErrorHandling.Tests.ps1")
 )

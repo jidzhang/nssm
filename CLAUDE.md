@@ -8,17 +8,31 @@ NSSM (Non-Sucking Service Manager) is a single-executable Windows NT service wra
 
 ## Build
 
-**VS2019 (v142) + Windows 10 SDK.** No standalone build scripts — use MSBuild or Visual Studio.
+There are two toolchains, and they are not interchangeable:
 
-```bash
-# Build Release x64 (via .bat wrapper, not direct cl.exe)
-# In a VS Developer Command Prompt:
-msbuild nssm.vcxproj /p:Configuration=Release /p:Platform=x64
+| Purpose | Toolchain | Project / entry point | Output |
+|---------|-----------|-----------------------|--------|
+| **Release / distribution** | **VS2008 (v90), static CRT (`/MT`)** | `nssm90.sln` + `nssm.vcproj`; `build_vs2008.bat [Win32 / x64 / both]` or `build_vs2008_all.bat` | `out/Release/win32 or win64/nssm.exe` |
+| Development / tests | VS2019+ (v142) | `nssm140.sln` + `nssm.vcxproj`; `build.bat [Release / Debug] [x64 / Win32]` | `out/<Config>/win32 or win64/nssm.exe` |
 
-# Or open nssm90.sln / nssm140.sln in Visual Studio
-```
+**Release binaries must be built with VS2008.** Its static CRT and
+`_WIN32_WINNT 0x0500` target are what keep the single exe runnable on old
+systems (XP/Win7) without a VC++ runtime. Do not publish a binary built from
+`nssm.vcxproj` (VS2019+); that build exists only for fast iteration and for
+the unit/integration tests. Tests may use C++11; production code must stay
+C++03.
 
-Four configurations: `Debug|Win32`, `Debug|x64`, `Release|Win32`, `Release|x64`. Output goes to `out/<Config>/win32|win64/`. Intermediate files in `tmp/`.
+- `release.bat <tag>` is the only publishing path. It calls
+  `build_vs2008.bat both`, refuses a dirty tree, and requires the tag to point
+  at HEAD before invoking `gh release create`.
+- Build-only VS2008 check (no admin, no service install):
+  `build_vs2008.bat Win32` or `build_vs2008.bat x64`.
+- Full VS2008 smoke test (requires Administrator; installs/removes a demo
+  service): `verify_vs2008.bat`.
+- Direct MSBuild against `nssm.vcxproj` is fine for development, never for
+  release artifacts.
+
+Four configurations: `Debug|Win32`, `Debug|x64`, `Release|Win32`, `Release|x64`. Output goes to `out/<Config>/win32 or win64/`. Intermediate files in `tmp/`.
 
 **Pre-build step:** `version.cmd` runs `git describe --tags --long` and generates `version.h`. If not on a tagged commit, the version shows as prerelease.
 

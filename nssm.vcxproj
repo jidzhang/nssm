@@ -285,12 +285,14 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="account.cpp" />
+    <ClCompile Include="config_file.cpp" />
     <ClCompile Include="console.cpp" />
     <ClCompile Include="env.cpp" />
     <ClCompile Include="event.cpp" />
     <ClCompile Include="gui.cpp" />
     <ClCompile Include="hook.cpp" />
     <ClCompile Include="imports.cpp" />
+    <ClCompile Include="ini.cpp" />
     <ClCompile Include="io.cpp" />
     <ClCompile Include="nssm.cpp" />
     <ClCompile Include="nssm_util.cpp" />
@@ -302,6 +304,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="account.h" />
+    <ClInclude Include="config_file.h" />
     <ClInclude Include="console.h" />
     <ClInclude Include="env.h" />
     <ClInclude Include="event.h" />
@@ -310,6 +313,7 @@
     <ClInclude Include="heap_ptr.h" />
     <ClInclude Include="hook.h" />
     <ClInclude Include="imports.h" />
+    <ClInclude Include="ini.h" />
     <ClInclude Include="io.h" />
     <ClInclude Include="nssm.h" />
     <ClInclude Include="nssm_util.h" />

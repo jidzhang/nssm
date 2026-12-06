@@ -415,6 +415,10 @@
 				>
 			</File>
 			<File
+				RelativePath="config_file.cpp"
+				>
+			</File>
+			<File
 				RelativePath="console.cpp"
 				>
 			</File>
@@ -500,6 +504,10 @@
 			</File>
 			<File
 				RelativePath="imports.cpp"
+				>
+			</File>
+			<File
+				RelativePath="ini.cpp"
 				>
 			</File>
 			<File
@@ -742,6 +750,10 @@
 				>
 			</File>
 			<File
+				RelativePath="config_file.h"
+				>
+			</File>
+			<File
 				RelativePath="console.h"
 				>
 			</File>
@@ -763,6 +775,10 @@
 			</File>
 			<File
 				RelativePath="imports.h"
+				>
+			</File>
+			<File
+				RelativePath="ini.h"
 				>
 			</File>
 			<File

@@ -1,4 +1,5 @@
 #include "nssm.h"
+#include "config_file.h"
 
 extern unsigned long tls_index;
 extern BOOL is_admin;
@@ -148,11 +149,114 @@ static void cmd_rotate(int argc, TCHAR** argv)
 	nssm_exit(control_service(NSSM_SERVICE_CONTROL_ROTATE, argc - 2, argv + 2));
 }
 
+/*
+  Parse "nssm apply <service> --config <file> [--password-file <file>]".
+  Also used by diff, which accepts the same arguments.
+*/
+static bool parse_config_command(int argc, TCHAR** argv, const TCHAR** service, const TCHAR** path, const TCHAR** password_file)
+{
+	*service = 0;
+	*path = 0;
+	*password_file = 0;
+
+	if (argc < 5) return false;
+	*service = argv[2];
+
+	for (int i = 3; i < argc; i++)
+	{
+		if (!_tcscmp(argv[i], _T("--config")))
+		{
+			if (*path || i + 1 >= argc) return false;
+			*path = argv[++i];
+		}
+		else if (!_tcscmp(argv[i], _T("--password-file")))
+		{
+			if (*password_file || i + 1 >= argc) return false;
+			*password_file = argv[++i];
+		}
+		else return false;
+	}
+
+	return *path != 0;
+}
+
+/*
+  Parse "nssm install --config <file> [--password-file <file>]" and
+  "nssm install <service> --config <file> [--password-file <file>]".
+  Returns false for the legacy positional install syntax.
+*/
+static bool parse_install_config(int argc, TCHAR** argv, const TCHAR** service, const TCHAR** path, const TCHAR** password_file)
+{
+	*service = 0;
+	*path = 0;
+	*password_file = 0;
+
+	int i = 2;
+	if (i < argc && !_tcscmp(argv[i], _T("--config"))) i++;
+	else if (i + 1 < argc && !_tcscmp(argv[i + 1], _T("--config")))
+	{
+		*service = argv[i];
+		i += 2;
+	}
+	else return false;
+
+	if (i >= argc) return false;
+	*path = argv[i++];
+
+	while (i < argc)
+	{
+		if (!_tcscmp(argv[i], _T("--password-file")))
+		{
+			if (*password_file || i + 1 >= argc) return false;
+			*password_file = argv[++i];
+			i++;
+		}
+		else return false;
+	}
+
+	return true;
+}
+
 static void cmd_install(int argc, TCHAR** argv)
 {
+	const TCHAR* service = 0;
+	const TCHAR* path = 0;
+	const TCHAR* password_file = 0;
+
+	if (parse_install_config(argc, argv, &service, &path, &password_file))
+	{
+		if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_INSTALL));
+		create_messages();
+		nssm_exit(config_install(service, path, password_file));
+	}
+
 	if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_INSTALL));
 	create_messages();
 	nssm_exit(pre_install_service(argc - 2, argv + 2));
+}
+
+static void cmd_apply(int argc, TCHAR** argv)
+{
+	const TCHAR* service = 0;
+	const TCHAR* path = 0;
+	const TCHAR* password_file = 0;
+
+	if (!parse_config_command(argc, argv, &service, &path, &password_file)) nssm_exit(usage(1));
+
+	if (!is_admin) nssm_exit(elevate(argc, argv, NSSM_MESSAGE_NOT_ADMINISTRATOR_CANNOT_EDIT));
+	create_messages();
+	nssm_exit(config_apply(service, path, password_file));
+}
+
+static void cmd_diff(int argc, TCHAR** argv)
+{
+	const TCHAR* service = 0;
+	const TCHAR* path = 0;
+	const TCHAR* password_file = 0;
+
+	if (!parse_config_command(argc, argv, &service, &path, &password_file)) nssm_exit(usage(1));
+
+	nssm_exit(config_diff(service, path, password_file));
 }
 
 static void cmd_edit(int argc, TCHAR** argv)
@@ -162,6 +266,17 @@ static void cmd_edit(int argc, TCHAR** argv)
 	/* There might be a password here. */
 	for (int i = 0; i < argc; i++) SecureZeroMemory(argv[i], _tcslen(argv[i]) * sizeof(TCHAR));
 	nssm_exit(ret);
+}
+
+static void cmd_dump(int argc, TCHAR** argv)
+{
+	if (argc == 4 && !_tcscmp(argv[3], _T("--ini")))
+	{
+		nssm_exit(config_dump(argv[2]));
+	}
+
+	cmd_edit(argc, argv);
+	nssm_exit(100);
 }
 
 static void cmd_list(int argc, TCHAR** argv)
@@ -201,12 +316,14 @@ commands[] =
 	{ _T("statuscode"),  cmd_statuscode  },
 	{ _T("rotate"),      cmd_rotate      },
 	{ _T("install"),     cmd_install     },
+	{ _T("apply"),       cmd_apply       },
+	{ _T("diff"),        cmd_diff        },
 	{ _T("edit"),        cmd_edit        },
 	{ _T("get"),         cmd_edit        },
 	{ _T("set"),         cmd_edit        },
 	{ _T("reset"),       cmd_edit        },
 	{ _T("unset"),       cmd_edit        },
-	{ _T("dump"),        cmd_edit        },
+	{ _T("dump"),        cmd_dump        },
 	{ _T("list"),        cmd_list        },
 	{ _T("processes"),   cmd_processes   },
 	{ _T("remove"),      cmd_remove      },

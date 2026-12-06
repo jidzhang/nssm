@@ -24,7 +24,7 @@ if not exist ..\messages.h (
 echo Compiling %EXE% (%ARCH%) ...
 rem No -I..: it would make nssm.h's <io.h> (CRT header) resolve to the project
 rem io.h, breaking the include order. Test files include ../headers explicitly.
-cl -nologo -utf-8 -EHsc -W3 -DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS test_main.cpp test_basic.cpp test_str.cpp test_quote.cpp test_path.cpp test_priority.cpp test_affinity.cpp test_reparse.cpp test_registry.cpp nssm_testable.cpp ../nssm_util.cpp ../registry.cpp advapi32.lib shlwapi.lib /Fe:%EXE%
+cl -nologo -utf-8 -EHsc -W3 -DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS test_main.cpp test_basic.cpp test_str.cpp test_quote.cpp test_path.cpp test_priority.cpp test_affinity.cpp test_reparse.cpp test_registry.cpp test_ini.cpp nssm_testable.cpp ../nssm_util.cpp ../registry.cpp ../ini.cpp advapi32.lib shlwapi.lib /Fe:%EXE%
 if errorlevel 1 (
     echo [FAILED] Compilation
     exit /b 1
